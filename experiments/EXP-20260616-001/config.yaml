@@ -1,0 +1,15 @@
+seed: 0
+teachers:
+  - attention
+  - gradient
+  - loo
+retention:
+  - 0.25
+  - 0.5
+scorer:
+  hidden_dim: 3
+  scorer_dim: 16
+  layer_indices:
+    - 0
+surface:
+  command: "PYTHONPATH=src /opt/conda/envs/d2cache/bin/python -m future_utility.cli smoke"

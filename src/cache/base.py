@@ -118,6 +118,10 @@ class StaticdCacheLayer(StaticLayer):
             max_cache_len=-1  # this will be set during lazy initialization
         )
 
+    @property
+    def is_initialized(self) -> bool:
+        return self.keys is not None
+
     def update(
         self,
         key_states: torch.Tensor,

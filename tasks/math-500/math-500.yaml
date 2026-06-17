@@ -1,7 +1,10 @@
 tag:
   - math_word_problems
 task: math-500
-dataset_path: HuggingFaceH4/MATH-500
+dataset_path: json
+dataset_kwargs:
+  data_files:
+    test: /workspace/dllm/data/math500/test.jsonl
 process_docs: !function utils.process_docs
 output_type: generate_until
 training_split: null

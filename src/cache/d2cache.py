@@ -162,8 +162,7 @@ class d2Cache(dCache):
         remaining_mask = (
             new_frame.generated_tokens[self.active_seq_mask] == self.mask_token_id
         )
-        if self.state is CacheState.DECODE:
-            assert self.active_q_mask is not None
+        if self.state is CacheState.DECODE and self.active_q_mask is not None:
             valid_mask = (
                 self.active_q_mask[:, P:] & frame.generated_tokens[self.active_seq_mask]
                 == self.mask_token_id
