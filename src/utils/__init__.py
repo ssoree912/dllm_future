@@ -119,7 +119,7 @@ def load_generation_args(script_path: str | Path) -> Callable[..., dict]:
     if not script_path.is_file():
         raise FileNotFoundError(f"Generation args script not found: {script_path}")
 
-    module_name = f"_d2cache_gen_args_{hashlib.sha256(str(script_path).encode()).hexdigest()[:12]}"
+    module_name = f"_generation_args_{hashlib.sha256(str(script_path).encode()).hexdigest()[:12]}"
     spec = spec_from_file_location(module_name, script_path)
     if spec is None or spec.loader is None:
         raise ImportError(

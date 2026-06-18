@@ -215,3 +215,13 @@ explore/
 .vscode/
 run.sh
 Cattino/
+
+# Local agent/workflow state
+.omo/
+
+# Generated experiment artifacts
+experiments/**/*.pt
+experiments/**/oracle*/
+experiments/**/labels_*
+experiments/**/labels_*/
+experiments/**/final_qa_run_*/

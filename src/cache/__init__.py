@@ -6,10 +6,6 @@ from .base import (
     StaticdCacheLayer,
     dCache,
 )
-from .d2cache import d2Cache
-from .prefix_cache import PrefixCache
-from .dllm_cache import dLLMCache
-from .blockd_cache import BlockdCache
 
 __all__ = [
     "AttentionContext",
@@ -18,8 +14,25 @@ __all__ = [
     "ModelForwardContext",
     "StaticdCacheLayer",
     "dCache",
-    "d2Cache",
     "PrefixCache",
     "dLLMCache",
     "BlockdCache",
 ]
+
+
+def __getattr__(name: str) -> type[dCache]:
+    match name:
+        case "BlockdCache":
+            from .blockd_cache import BlockdCache
+
+            return BlockdCache
+        case "dLLMCache":
+            from .dllm_cache import dLLMCache
+
+            return dLLMCache
+        case "PrefixCache":
+            from .prefix_cache import PrefixCache
+
+            return PrefixCache
+        case _:
+            raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

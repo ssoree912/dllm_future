@@ -65,18 +65,6 @@ def get_generation_args(task: str, model: str, cache: str | None = None) -> dict
 
     # set cache args
     match cache:
-        case "d2cache":
-            sigma = 10.0
-            cache_args = {
-                "rollout_p": 0.1,
-                "current_k": 32,
-                "sigma": sigma,
-                "inflate_w": 0,
-            }
-            # when using certainty prior (CP) guided decoding, block-wise semi-ar is no longer needed.
-            block_length = max_new_tokens
-            # but it is also possible to use CP guided decoding and block-wise semi-ar.
-            # to achieve this, pass `generation.block_length=32 cache.inflate_w=4` in cli
         case "prefix":
             block_length = 32
         case "dllm":

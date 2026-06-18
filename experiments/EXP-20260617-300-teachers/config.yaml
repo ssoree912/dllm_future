@@ -1,0 +1,30 @@
+id: EXP-20260617-300-teachers
+date: 2026-06-17
+model_path: GSAI-ML/LLaDA-8B-Base
+model_name: LLaDA-8B-Base
+dataset: ../data/gsm8k/subsets/train_representative_300_seed42.jsonl
+run_root: /workspace/dllm/runs/EXP-20260617-300-teachers
+sample_count: 300
+sampling_strategy: first
+sampling_seed: 42
+max_decode_tokens: 8
+num_layers: 32
+oracle_shards:
+  - gpu: 0
+    file: shards/shard_00.jsonl
+    limit: 98
+  - gpu: 1
+    file: shards/shard_01.jsonl
+    limit: 104
+  - gpu: 2
+    file: shards/shard_02.jsonl
+    limit: 98
+teachers:
+  - name: attention
+    gpu: 0
+  - name: gradient
+    gpu: 1
+  - name: loo
+    gpu: 2
+retention: 0.25
+caveat: gradient and loo are current scaffold labelers over real oracle records, not real LLaDA backward/ablation labels.

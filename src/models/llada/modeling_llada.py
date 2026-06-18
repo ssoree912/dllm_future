@@ -15,7 +15,7 @@ from transformers.utils.generic import ModelOutput
 from transformers.models.auto import AutoModel
 from transformers.utils import logging
 
-from ...cache import dCache, d2Cache
+from ...cache import dCache
 from .configuration_llada import (
     LLaDAConfig,
     StrEnum,
@@ -601,10 +601,23 @@ class LLaDABlock(nn.Module):
                 sin = sin[active_q_mask].view(q.size(0), q.size(-2), sin.size(-1))
             q, k = apply_rotary_pos_emb(q, k, cos, sin)
 
+        from future_utility.oracle_capture import record_llada_post_cache_kv
+
         if past_key_values is not None:
+            cache_kwargs = past_key_values.cache_kwargs
             k, v = past_key_values.update(
-                k, v, self.layer_idx, cache_kwargs=past_key_values.cache_kwargs
+                k, v, self.layer_idx, cache_kwargs=cache_kwargs
             )
+
+            cache_positions = cache_kwargs.get("cache_position") if cache_kwargs is not None else None
+        else:
+            cache_positions = None
+        record_llada_post_cache_kv(
+            layer_idx=self.layer_idx,
+            key_states=k,
+            value_states=v,
+            cache_positions=cache_positions,
+        )
 
         # Get the attention scores.
         # shape: (B, nh, T, hs)
@@ -617,6 +630,9 @@ class LLaDABlock(nn.Module):
             is_causal=False,
             output_attentions=output_attentions,
         )
+        from future_utility.oracle_capture import record_llada_attention_weights
+
+        record_llada_attention_weights(layer_idx=self.layer_idx, attention_weights=attn_weights)
 
         # Re-assemble all head outputs side-by-side.
         att = att.transpose(1, 2).contiguous().view(B, -1, self.config.d_model)
@@ -732,8 +748,7 @@ class LLaDALlamaBlock(LLaDABlock):
                     ctx.attention_mask,
                     position_embeddings=position_embeddings,
                     past_key_values=past_key_values,
-                    output_attentions=bool(output_attentions)
-                    or isinstance(past_key_values, d2Cache),
+                    output_attentions=bool(output_attentions),
                 )
             else:
                 ctx.o = residual.new_empty(

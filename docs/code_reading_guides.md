@@ -18,7 +18,7 @@ The implementations of the generation methods are located in the `src/generation
 
 # Cache Implementation
 
-We have designed a unified interface for caching mechanisms under `src/cache/`. The base interface lives in `src/cache/base.py`, while concrete implementations such as `PrefixCache`, `dLLMCache`, `d2Cache`, and `BlockdCache` live in their own modules. The core logic for token selection and restoration is managed by three context managers: `model_forward`, `attention`, and `ffn`. These managers are responsible for manipulating the inputs and outputs of their respective modules (the full model, self-attention blocks, and feed-forward networks). The overall process is depicted in the figure below.
+We have designed a unified interface for caching mechanisms under `src/cache/`. The base interface lives in `src/cache/base.py`, while concrete implementations such as `PrefixCache`, `dLLMCache`, and `BlockdCache` live in their own modules. The core logic for token selection and restoration is managed by three context managers: `model_forward`, `attention`, and `ffn`. These managers are responsible for manipulating the inputs and outputs of their respective modules (the full model, self-attention blocks, and feed-forward networks). The overall process is depicted in the figure below.
 
 <img src="../assets/hooks.png" style="display: block; margin: auto; width: 60%;">
 

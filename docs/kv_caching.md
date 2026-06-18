@@ -70,69 +70,6 @@ accelerate launch \
     model=dream-inst
 ```
 
-## d2Cache: Accelerating Diffusion-Based LLMs via Dual Adaptive Caching
-Yuchu Jiang, Yue Cai, Xiangzhong Luo, Jiale Fu, Jiarui Wang, Chonghan Liu, Xu Yang
-
-<details>
-<summary><strong>Abstract</strong></summary>
-
-Diffusion-based large language models (dLLMs), despite their promising performance, still suffer from inferior inference efficiency. This is because dLLMs rely on bidirectional attention and cannot directly benefit from the standard key-value (KV) cache as autoregressive models (ARMs) do. To tackle this issue, we introduce *Dual aDaptive Cache* (dCache), which is a training-free approximate KV cache framework for accelerating dLLM inference. dCache features a two-stage fine-grained selection strategy to identify tokens and adaptively update their KV states at each decoding step, while caching the KV states of the remaining tokens for reuse. Furthermore, dCache naturally offers a more reliable decoding alternative, which can enable quasi left-to-right generation and mitigate premature overconfidence in tokens at the end of the sequence. Extensive experimental results on two representative dLLMs (*i.e.*, LLaDA and Dream) demonstrate that dCache not only achieves substantial inference speedups, but also yields consistent improvements in generation quality. The code is available at this https URL.
-
-</details>
-
-### Hyper-parameters
-
-| Parameter | Type | Default | Description |
-| :--- | :--- | :--- | :--- |
-| `cache.rollout_p` | `float` | `0.1` | Top-p ratio for attention rollout selection. |
-| `cache.current_k` | `int` | `32` | Number of tokens to update in masked tokens. |
-| `cache.sigma` | `float` | `10.0` | Sigma for certainty density calculation. |
-| `cache.inflate_w` | `int` | `4` | Window size for mask inflation. |
-
-### Example Usage
-
-```bash
-# Test d2Cache on MBPP with Dream-v0-Base-7B, run:
-# certainty prior guided decoding is enabled by default when using d2Cache
-accelerate launch \
-    --num_machines 1 \
-    --num_processes 4 \
-    eval.py \
-    dataset.name=humaneval_instruct \
-    batch_size=1 \
-    seed=1234 \
-    attn_implementation=eager \
-    cache=d2cache \
-    cache.rollout_p=0.1 \
-    cache.current_k=32 \
-    cache.sigma=10 \
-    generation=vanilla \
-    model=llada-inst
-```
-When using parallel decoding, please disable certainty prior decoding explicitly, and set `inflate_w` to a proper value.
-```bash
-# d2Cache is also compatible with semi-ar decoding and parallel decoding, run:
-# explicitly set generation.sigma to 0 to disable certainty prior guided decoding
-accelerate launch \
-    --num_machines 1 \
-    --num_processes 4 \
-    eval.py \
-    dataset.name=humaneval_instruct \
-    batch_size=1 \
-    seed=1234 \
-    attn_implementation=eager \
-    cache=d2cache \
-    cache.rollout_p=0.1 \
-    cache.current_k=32 \
-    cache.sigma=10 \
-    cache.inflate_w=4 \
-    generation.sigma=0
-```
-
-
-> [!NOTE]
-> The `attn_implementation` parameter should be set to `eager` to obtain attention weights required by d2Cache.
-
 ## BlockdCache: Exact KV Cache for Block Diffusion Decoding
 
 `BlockdCache` is the cache implementation for block diffusion models such as SDAR. It stores KV states by absolute token position and refreshes the active decoding block at each step. When a block is completed, the just-finished block is refreshed together with the next block on the following forward pass, so no extra commit forward is required.

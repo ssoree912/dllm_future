@@ -1,0 +1,9 @@
+include: gsm8k.yaml
+task: gsm8k_test_representative_200
+dataset_kwargs:
+  data_files:
+    train: /workspace/dllm/data/gsm8k/subsets/train_representative_300_seed42.jsonl
+    test: /workspace/dllm/data/gsm8k/subsets/test_representative_200_seed42.jsonl
+metadata:
+  version: 3.0
+  subset: representative_200_seed42

@@ -112,42 +112,6 @@ accelerate launch \
 > [!NOTE]
 > Global Trajectory Control has not been implemented yet.
 
-## d2Cache: Accelerating Diffusion-Based LLMs via Dual Adaptive Caching
-Yuchu Jiang, Yue Cai, Xiangzhong Luo, Jiale Fu, Jiarui Wang, Chonghan Liu, Xu Yang
-
-<details>
-<summary><strong>Abstract</strong></summary>
-
-Diffusion-based large language models (dLLMs), despite their promising performance, still suffer from inferior inference efficiency. This is because dLLMs rely on bidirectional attention and cannot directly benefit from the standard key-value (KV) cache as autoregressive models (ARMs) do. To tackle this issue, we introduce *Dual aDaptive Cache* (dCache), which is a training-free approximate KV cache framework for accelerating dLLM inference. dCache features a two-stage fine-grained selection strategy to identify tokens and adaptively update their KV states at each decoding step, while caching the KV states of the remaining tokens for reuse. Furthermore, dCache naturally offers a more reliable decoding alternative, which can enable quasi left-to-right generation and mitigate premature overconfidence in tokens at the end of the sequence. Extensive experimental results on two representative dLLMs (*i.e.*, LLaDA and Dream) demonstrate that dCache not only achieves substantial inference speedups, but also yields consistent improvements in generation quality. The code is available at this https URL.
-
-</details>
-
-### Hyper-parameters
-
-| Parameter | Type | Description |
-| :--- | :--- | :--- |
-| `generation.sigma` | `float` | Controls the decoding order (smaller $\sigma$ $\to$ more autoregressive). |
-
-### Example Usage
-
-The sigma in Eq. (3) is used to control the decoding order: a smaller makes the model behave more autoregressively, whereas a larger σ pushes it toward more non-autoregressive decoding.
-```bash
-# Test certainty prior-guided decoding on GSM8K with LLaDA-7B-Instruct, run:
-accelerate launch \
-    --num_machines 1 \
-    --num_processes 4 \
-    eval.py \
-    dataset.name=gsm8k \
-    batch_size=1 \
-    seed=1234 \
-    generation=vanilla \
-    generation.num_transfer_tokens=1 \
-    generation.max_new_tokens=256 \
-    generation.sigma=10 \
-    model=llada-inst 
-```
-
-
 ## KLASS: KL-Guided Fast Inference in Masked Diffusion Models
 Seo Hyun Kim, Sunwoo Hong, Hojung Jung, Youngrok Park, Se-Young Yun
 
