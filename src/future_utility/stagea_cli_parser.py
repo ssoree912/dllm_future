@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+import argparse
+
+
+def build_stagea_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="future-utility-stagea")
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    doctor = subparsers.add_parser("doctor")
+    doctor.add_argument("--json", action="store_true")
+    doctor.add_argument("--model-cache", default="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base")
+    collect = subparsers.add_parser("collect-trace")
+    for required_arg in ("--dataset", "--limit", "--max-new-tokens", "--block-length", "--out"):
+        collect.add_argument(required_arg, required=True)
+    collect.add_argument("--backend", choices=["synthetic", "llada"], required=True)
+    collect.add_argument("--seed", type=int, default=0)
+    collect.add_argument("--num-layers", type=int, default=1)
+    collect.add_argument("--model-path", default="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base")
+    collect.add_argument("--model-name", default="LLaDA-8B-Base")
+    collect.add_argument("--device", default="cuda:0")
+    collect.add_argument("--dtype", default="bfloat16")
+    collect.add_argument("--attention-impl", default="eager")
+    inspect_cmd = subparsers.add_parser("inspect-trace")
+    inspect_cmd.add_argument("paths", nargs="+")
+    label = subparsers.add_parser("label")
+    label.add_argument("--teacher", choices=["current-attention", "future-attention", "future-attention-value-norm", "gradient", "loo"], required=True)
+    label.add_argument("--records", required=True)
+    label.add_argument("--out", required=True)
+    features = subparsers.add_parser("build-student-features")
+    features.add_argument("--labels", required=True)
+    features.add_argument("--out", required=True)
+    features.add_argument("--source", choices=["synthetic-smoke"], required=True)
+    eval_cmd = subparsers.add_parser("eval-signals")
+    eval_cmd.add_argument("--records", required=True)
+    eval_cmd.add_argument("--labels-root", required=True)
+    eval_cmd.add_argument("--retention", type=float, required=True)
+    eval_cmd.add_argument("--out", required=True)
+    train_student = subparsers.add_parser("train-student")
+    train_student.add_argument("--labels", required=True)
+    train_student.add_argument("--out", required=True)
+    train_student.add_argument("--steps", type=int, default=80)
+    train_student.add_argument("--device", default="cpu")
+    train_student.add_argument("--seed", type=int, default=0)
+    eval_student = subparsers.add_parser("eval-student")
+    eval_student.add_argument("--checkpoint", required=True)
+    eval_student.add_argument("--labels", required=True)
+    eval_student.add_argument("--retention", type=float, required=True)
+    return parser
