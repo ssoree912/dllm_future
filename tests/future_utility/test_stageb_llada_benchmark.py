@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+class StageBLLaDABenchmarkTests(unittest.TestCase):
+    def test_blocked_doctor_writes_benchmark_artifact_without_loading_model(self) -> None:
+        # Given: the real LLaDA doctor blocks the run before model loading.
+        from future_utility.llada_env import LLaDADoctorReport
+        from future_utility.stageb_llada_benchmark import benchmark_stageb_llada
+        from future_utility.stageb_llada_benchmark_types import StageBLLaDABenchmarkConfig
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            out = root / "llada_benchmark.json"
+            config = StageBLLaDABenchmarkConfig(
+                dataset_path=root / "missing.jsonl",
+                out=out,
+                model_path=root / "missing-model",
+                model_name="LLaDA-8B-Base",
+                policies=("origin", "dllm-cache-local", "d2cache-local"),
+                device="cuda:0",
+                dtype="bfloat16",
+                attention_impl="sdpa",
+                limit=1,
+                max_new_tokens=16,
+                block_length=8,
+            )
+            doctor = LLaDADoctorReport(
+                status="blocked",
+                blockers=("model cache missing",),
+                cuda_available=True,
+                cuda_device_count=1,
+                cuda_device_names=("GPU",),
+                torch_version="test",
+                torch_cuda_version="test",
+                nvidia_smi_status="ok",
+                python_executable="python",
+                model_cache=str(config.model_path),
+                model_cache_exists=False,
+                safetensor_shards=0,
+                train_data="train.jsonl",
+                train_data_exists=True,
+                test_data="test.jsonl",
+                test_data_exists=True,
+            )
+
+            # When: the benchmark is invoked.
+            with patch("future_utility.stageb_llada_benchmark.inspect_llada_environment", return_value=doctor):
+                payload = benchmark_stageb_llada(config)
+
+            # Then: a structured blocker is persisted instead of touching model runtime.
+            written = json.loads(out.read_text(encoding="utf-8"))
+            self.assertEqual(payload["status"], "blocked_by_doctor")
+            self.assertEqual(written["doctor_status"], "blocked")
+
+    def test_report_marks_d2cache_as_scheduler_only_and_eviction_disabled(self) -> None:
+        # Given: one real origin result and a requested d2Cache policy without real executor support.
+        from future_utility.stageb_llada_benchmark_report import build_stageb_llada_report
+        from future_utility.stageb_llada_benchmark_types import (
+            StageBLLaDABenchmarkConfig,
+            StageBLLaDASampleResult,
+        )
+
+        config = StageBLLaDABenchmarkConfig(
+            dataset_path=Path("gsm8k.jsonl"),
+            out=Path("out.json"),
+            model_path=Path("model"),
+            model_name="LLaDA-8B-Base",
+            policies=("origin", "d2cache-local"),
+            device="cuda:0",
+            dtype="bfloat16",
+            attention_impl="sdpa",
+            limit=1,
+            max_new_tokens=16,
+            block_length=8,
+        )
+        result = StageBLLaDASampleResult(
+            sample_id="sample-0",
+            policy="origin",
+            prediction="#### 4",
+            target="4",
+            strict_exact_match=True,
+            flexible_exact_match=True,
+            latency_seconds=2.0,
+            generated_tokens=16,
+            tokens_per_second=8.0,
+            cuda_peak_memory_bytes=1024,
+            execution_status="real_generate",
+        )
+
+        # When: the report is built.
+        report = build_stageb_llada_report(config=config, samples=(), results=(result,))
+
+        # Then: d2Cache is not misreported as a real LLaDA run and eviction stays off.
+        rows = {str(row["policy"]): row for row in report["policies"]}
+        self.assertEqual(rows["origin"]["execution_status"], "real_generate")
+        self.assertEqual(rows["d2cache-local"]["execution_status"], "scheduler_only")
+        self.assertEqual(report["eviction_enabled"], False)
+
+    def test_policy_parser_rejects_unknown_policy(self) -> None:
+        # Given / When / Then: unsupported policy names fail before a run starts.
+        from future_utility.records import RecordSchemaError
+        from future_utility.stageb_llada_benchmark import parse_stageb_llada_policies
+
+        with self.assertRaises(RecordSchemaError):
+            parse_stageb_llada_policies(("origin", "unknown-cache"))
+
+
+if __name__ == "__main__":
+    unittest.main()

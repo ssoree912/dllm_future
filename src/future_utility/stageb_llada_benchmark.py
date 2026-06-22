@@ -1,0 +1,190 @@
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from time import perf_counter
+from typing import assert_never
+
+import torch
+
+from src.cache import dLLMCache
+from src.generation import decode_final_frame, generate
+
+from .dataset_sampling import SampledJsonlRow, read_jsonl_rows
+from .generation_metrics import score_prediction
+from .llada_env import LLaDADoctorConfig, inspect_llada_environment
+from .records import JsonValue, RecordSchemaError
+from .stageb_llada_benchmark_report import build_stageb_llada_report, write_stageb_llada_report
+from .stageb_llada_benchmark_types import (
+    BenchmarkJsonValue,
+    StageBLLaDABenchmarkConfig,
+    StageBLLaDAPolicy,
+    StageBLLaDASampleResult,
+)
+from .stagea_llada_trace import _load_llada_runtime
+
+STOP_WORDS: tuple[str, ...] = ("Question:", "</s>", "<|im_end|>")
+IMPLEMENTED_REAL_POLICIES: frozenset[StageBLLaDAPolicy] = frozenset({"origin", "dllm-cache-local"})
+
+
+def benchmark_stageb_llada(config: StageBLLaDABenchmarkConfig) -> dict[str, BenchmarkJsonValue]:
+    _validate_config(config)
+    doctor = inspect_llada_environment(LLaDADoctorConfig(model_cache=config.model_path))
+    if doctor.status != "ready":
+        payload: dict[str, BenchmarkJsonValue] = {
+            "stage": "B",
+            "status": "blocked_by_doctor",
+            "doctor_status": doctor.status,
+        }
+        write_stageb_llada_report(config.out, payload)
+        return payload
+
+    samples = tuple(read_jsonl_rows(config.dataset_path))[: config.limit]
+    model_args = _model_args(config)
+    model, tokenizer = _load_llada_runtime(model_args)
+    results: list[StageBLLaDASampleResult] = []
+    for policy in config.policies:
+        if policy in IMPLEMENTED_REAL_POLICIES:
+            for sample in samples:
+                results.append(_run_one_sample(policy=policy, sample=sample, model=model, tokenizer=tokenizer, config=config))
+
+    report = build_stageb_llada_report(config=config, samples=samples, results=tuple(results))
+    write_stageb_llada_report(config.out, report)
+    return report
+
+
+def parse_stageb_llada_policies(raw_policies: Sequence[str]) -> tuple[StageBLLaDAPolicy, ...]:
+    parsed: list[StageBLLaDAPolicy] = []
+    for policy in raw_policies:
+        match policy:
+            case "origin" | "dllm-cache-local" | "d2cache-local":
+                parsed.append(policy)
+            case _:
+                raise RecordSchemaError("policies", "origin|dllm-cache-local|d2cache-local", policy)
+    return tuple(parsed)
+
+
+def _validate_config(config: StageBLLaDABenchmarkConfig) -> None:
+    if config.limit <= 0:
+        raise RecordSchemaError("limit", "> 0", str(config.limit))
+    if config.max_new_tokens <= 0:
+        raise RecordSchemaError("max_new_tokens", "> 0", str(config.max_new_tokens))
+    if config.block_length <= 0:
+        raise RecordSchemaError("block_length", "> 0", str(config.block_length))
+    if not config.policies:
+        raise RecordSchemaError("policies", "at least one policy", "empty")
+    for policy in config.policies:
+        match policy:
+            case "origin" | "dllm-cache-local" | "d2cache-local":
+                continue
+            case unreachable:
+                assert_never(unreachable)
+
+
+def _run_one_sample(
+    *,
+    policy: StageBLLaDAPolicy,
+    sample: SampledJsonlRow,
+    model,
+    tokenizer,
+    config: StageBLLaDABenchmarkConfig,
+) -> StageBLLaDASampleResult:
+    prompt = f"Question: {_string_field(sample.row, 'question')}\nAnswer:"
+    target = _string_field(sample.row, "answer")
+    prompt_ids = tokenizer.encode(prompt, add_special_tokens=True)
+    input_ids = torch.tensor([prompt_ids], dtype=torch.long, device=model.device)
+    attention_mask = torch.ones_like(input_ids, dtype=torch.long, device=model.device)
+    cache_cls = _cache_cls(policy)
+    _reset_cuda_peak(model.device)
+    start = perf_counter()
+    with torch.no_grad():
+        decode_record = generate(
+            model,
+            input_ids=input_ids,
+            strategy="vanilla",
+            attention_mask=attention_mask,
+            max_new_tokens=config.max_new_tokens,
+            block_length=config.block_length,
+            num_transfer_tokens=1,
+            temperature=0.0,
+            mask_token_id=tokenizer.mask_token_id,
+            eos_token_id=tokenizer.eos_token_id,
+            stop_until_eos=False,
+            cache_cls=cache_cls,
+            ignore_unknown_args="ignore",
+        )
+    latency = perf_counter() - start
+    prediction = decode_final_frame(
+        tokenizer,
+        decode_record[-1][0],
+        stop_words=list(STOP_WORDS),
+        skip_special_tokens=True,
+    )
+    if not isinstance(prediction, str):
+        raise RecordSchemaError("prediction", "str", type(prediction).__name__)
+    score = score_prediction(prediction=prediction, target=target)
+    generated_tokens = int(decode_record[-1].as_batch().generated_tokens.numel())
+    return StageBLLaDASampleResult(
+        sample_id=_sample_id(sample),
+        policy=policy,
+        prediction=prediction,
+        target=score.target,
+        strict_exact_match=score.strict_exact_match,
+        flexible_exact_match=score.flexible_exact_match,
+        latency_seconds=latency,
+        generated_tokens=generated_tokens,
+        tokens_per_second=generated_tokens / max(latency, 1e-9),
+        cuda_peak_memory_bytes=_cuda_peak(model.device),
+        execution_status="real_generate",
+    )
+
+
+def _cache_cls(policy: StageBLLaDAPolicy):
+    match policy:
+        case "origin":
+            return None
+        case "dllm-cache-local":
+            return dLLMCache
+        case "d2cache-local":
+            raise RecordSchemaError("policy", "implemented real LLaDA policy", policy)
+        case unreachable:
+            assert_never(unreachable)
+
+
+def _model_args(config: StageBLLaDABenchmarkConfig):
+    @dataclass(frozen=True, slots=True)
+    class ModelArgs:
+        model_path: str
+        model_name: str
+        device: str
+        dtype: str
+        attention_impl: str
+
+    return ModelArgs(
+        model_path=str(config.model_path),
+        model_name=config.model_name,
+        device=config.device,
+        dtype=config.dtype,
+        attention_impl=config.attention_impl,
+    )
+
+
+def _reset_cuda_peak(device: torch.device) -> None:
+    if device.type == "cuda":
+        torch.cuda.reset_peak_memory_stats(device)
+
+
+def _cuda_peak(device: torch.device) -> int:
+    if device.type != "cuda":
+        return 0
+    return int(torch.cuda.max_memory_allocated(device))
+
+
+def _sample_id(sample: SampledJsonlRow) -> str:
+    raw = sample.row.get("unique_id", sample.row.get("id", f"sample-{sample.source_index:06d}"))
+    return str(raw).replace("/", "_")
+
+
+def _string_field(sample: Mapping[str, JsonValue], key: str) -> str:
+    value = sample.get(key, "")
+    return value if isinstance(value, str) else str(value)

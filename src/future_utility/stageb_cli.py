@@ -8,6 +8,11 @@ from typing import TypeAlias, assert_never
 from .records import RecordSchemaError
 from .stageb_refresh_eval_types import EvalJsonValue
 from .stageb_gradient_teacher import gradient_label_summary, label_gradient_trace
+from .stageb_llada_benchmark import (
+    benchmark_stageb_llada,
+    parse_stageb_llada_policies,
+)
+from .stageb_llada_benchmark_types import BenchmarkJsonValue, StageBLLaDABenchmarkConfig
 from .stageb_refresh_eval import write_stageb_refresh_eval_report
 from .stageb_refresh_proxy import write_proxy_refresh_labels
 from .stageb_refresh_records import load_stageb_refresh_artifact
@@ -75,6 +80,9 @@ def main() -> int:
                 payload = _run_baseline(args)
                 print(json.dumps(payload, sort_keys=True))
                 return 0 if payload["status"] == "baseline_ready" else 3
+            case "benchmark-llada":
+                print(json.dumps(_benchmark_llada(args), sort_keys=True))
+                return 0
             case unreachable:
                 assert_never(unreachable)
     except RecordSchemaError as exc:
@@ -131,6 +139,21 @@ def _parser() -> argparse.ArgumentParser:
     run_baseline.add_argument("--baseline", required=True)
     run_baseline.add_argument("--repo", required=True)
     run_baseline.add_argument("--out", required=True)
+    benchmark_llada = subparsers.add_parser("benchmark-llada")
+    benchmark_llada.add_argument("--dataset", required=True)
+    benchmark_llada.add_argument("--out", required=True)
+    benchmark_llada.add_argument("--model-path", default="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base")
+    benchmark_llada.add_argument("--model-name", default="LLaDA-8B-Base")
+    benchmark_llada.add_argument("--device", default="cuda:0")
+    benchmark_llada.add_argument("--dtype", default="bfloat16")
+    benchmark_llada.add_argument("--attention-impl", default="sdpa")
+    benchmark_llada.add_argument("--limit", type=int, default=10)
+    benchmark_llada.add_argument("--max-new-tokens", type=int, default=128)
+    benchmark_llada.add_argument("--block-length", type=int, default=32)
+    benchmark_llada.add_argument("--policies", nargs="+", default=["origin", "dllm-cache-local", "d2cache-local"])
+    benchmark_llada.add_argument("--trace")
+    benchmark_llada.add_argument("--budget", type=int, default=4)
+    benchmark_llada.add_argument("--period", type=int, default=16)
     return parser
 
 
@@ -223,6 +246,27 @@ def _run_baseline(args: argparse.Namespace) -> dict[str, bool | float | int | st
         Path(args.repo),
         Path(args.out),
     ).to_jsonable()
+
+
+def _benchmark_llada(args: argparse.Namespace) -> dict[str, BenchmarkJsonValue]:
+    return benchmark_stageb_llada(
+        StageBLLaDABenchmarkConfig(
+            dataset_path=Path(args.dataset),
+            out=Path(args.out),
+            model_path=Path(args.model_path),
+            model_name=str(args.model_name),
+            policies=parse_stageb_llada_policies(tuple(str(policy) for policy in args.policies)),
+            device=str(args.device),
+            dtype=str(args.dtype),
+            attention_impl=str(args.attention_impl),
+            limit=int(args.limit),
+            max_new_tokens=int(args.max_new_tokens),
+            block_length=int(args.block_length),
+            trace=Path(args.trace) if args.trace is not None else None,
+            budget=int(args.budget),
+            period=int(args.period),
+        )
+    )
 
 
 if __name__ == "__main__":

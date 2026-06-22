@@ -19,6 +19,8 @@ work when the requested output root already exists.
   E1-E5 eval, and paper JSON export.
 - `run_pilot.sh`: E1-E5 pilot planner for 300, 600, and 1200 prompt scales.
 - `run_llada_gated_smoke.sh`: doctor-gated real LLaDA command planner.
+- `run_llada_benchmark.sh`: real LLaDA origin and local dLLMCache benchmark
+  runner with the same dataset samples and JSON accuracy/latency summary.
 - `run_baselines.sh`: local and external baseline command planner.
 - `export_paper_json.sh`: converts eval, scheduler, and ledger artifacts into
   table/plot JSON.
@@ -65,6 +67,37 @@ sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_gated_smoke.sh \
 The script runs the LLaDA doctor first. If the current Stage-B CLI lacks the
 real backend command surface, it writes a structured blocker artifact instead
 of treating the run as successful.
+
+## Real LLaDA Origin/Cache Benchmark
+
+Preview the benchmark command:
+
+```sh
+cd /workspace/dllm/d_future
+sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
+  --dry-run \
+  --trace experiments/EXP-20260622-refresh-value-scheduling/runs/pilot-300/trace
+```
+
+Run one shared-sample benchmark into a fresh output directory:
+
+```sh
+cd /workspace/dllm/d_future
+sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
+  --dataset ../data/gsm8k/test.jsonl \
+  --out-root experiments/EXP-20260622-refresh-value-scheduling/runs/llada-benchmark-$(date -u +%Y%m%dT%H%M%SZ) \
+  --limit 10 \
+  --policies "origin dllm-cache-local d2cache-local" \
+  --trace experiments/EXP-20260622-refresh-value-scheduling/runs/pilot-300/trace
+```
+
+The output file is `llada_benchmark.json`. It reports per-policy exact match,
+latency, token throughput, CUDA peak memory, and per-sample predictions. The
+`origin` and `dllm-cache-local` policies execute real LLaDA generation through
+this repository. `d2cache-local` is reported as `scheduler_only` because this
+repository does not contain a real d2Cache forward executor. The benchmark
+sets `eviction_enabled` to `false`; this Stage-B work is refresh scheduling,
+not KV eviction.
 
 ## E1-E5 Pilot
 
