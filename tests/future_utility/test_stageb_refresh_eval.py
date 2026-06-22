@@ -14,6 +14,19 @@ from tests.future_utility.test_stageb_refresh_records import _stageb_artifact
 
 
 class StageBRefreshEvalTests(unittest.TestCase):
+    def test_kendall_uses_bounded_sample_for_large_vectors(self) -> None:
+        # Given: a vector larger than the exact Kendall pairwise budget.
+        from future_utility.stageb_refresh_eval_metrics import MAX_EXACT_KENDALL_ITEMS, kendall
+
+        left = torch.arange(MAX_EXACT_KENDALL_ITEMS + 10, dtype=torch.float32)
+        right = left.clone()
+
+        # When: Kendall correlation is computed for the large vector.
+        score = kendall(left, right)
+
+        # Then: the deterministic bounded sample preserves the perfect ranking signal.
+        self.assertEqual(score, 1.0)
+
     def test_report_contains_e1_to_e5_signed_sections(self) -> None:
         # Given: signed teacher, proxy, trace, and scheduler artifacts.
         from future_utility.stageb_refresh_eval import evaluate_stageb_refresh

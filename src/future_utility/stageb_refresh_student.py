@@ -234,10 +234,12 @@ def _features_to_device(features: StageBStudentFeatures, device: str) -> StageBS
 
 
 def _measure_decision_cost(scorer: StageBRefreshStudentScorer, batch: StageBStudentBatch) -> StageBDecisionCost:
+    scorer_device = str(next(scorer.parameters()).device)
+    features = _features_to_device(batch.features, scorer_device)
     with torch.no_grad():
-        scorer.score_candidates(features=batch.features)
+        scorer.score_candidates(features=features)
         start = perf_counter()
-        scorer.score_candidates(features=batch.features)
+        scorer.score_candidates(features=features)
         elapsed = perf_counter() - start
     observed = max(int(batch.observed_mask.sum().item()), 1)
     saved = float(observed) * SYNTHETIC_SAVED_REFRESH_SECONDS_PER_OBSERVED_ENTRY

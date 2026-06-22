@@ -110,6 +110,32 @@ class StageBRefreshStudentTests(unittest.TestCase):
                     )
         self.assertIn("decision_cost_fraction_of_saved_refresh_compute", str(cost_error.exception))
 
+    @unittest.skipUnless(torch.cuda.is_available(), "CUDA is required for GPU device regression coverage")
+    def test_train_student_measures_decision_cost_on_gpu_device(self) -> None:
+        # Given: a valid Stage-B label set and a GPU training device.
+        from future_utility.stageb_refresh_records import save_stageb_refresh_artifact
+        from future_utility.stageb_refresh_student import train_stageb_refresh_student
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            labels = root / "labels"
+            out = root / "student"
+            labels.mkdir()
+            save_stageb_refresh_artifact(_stageb_artifact(), labels / "label.pt")
+
+            # When: the student trains and measures inference cost on CUDA.
+            metrics = train_stageb_refresh_student(
+                labels,
+                out,
+                steps=1,
+                device="cuda:0",
+                features_source="synthetic-smoke",
+            )
+
+            # Then: the checkpoint is saved after cost measurement without CPU/CUDA tensor mismatch.
+            self.assertEqual(metrics["steps"], 1)
+            self.assertTrue((out / "pytorch_model.bin").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

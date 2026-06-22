@@ -10,6 +10,7 @@ BLOCK_LENGTH=32
 BUDGET=8
 PERIOD=16
 STEPS=240
+DEVICE="${DLLM_DEVICE:-cuda:1}"
 PYTHON_BIN="${DLLM_PYTHON:-/opt/conda/envs/dllm/bin/python}"
 EXP_DIR="experiments/EXP-20260622-refresh-value-scheduling"
 
@@ -27,6 +28,7 @@ Options:
   --budget N             Scheduler refresh budget. Default: 8
   --period N             Full-refresh period. Default: 16
   --steps N              Student train steps. Default: 240
+  --device DEVICE        Student train device. Default: ${DLLM_DEVICE:-cuda:1}
 EOF
 }
 
@@ -66,6 +68,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --steps)
       STEPS="${2:?missing value for --steps}"
+      shift 2
+      ;;
+    --device)
+      DEVICE="${2:?missing value for --device}"
       shift 2
       ;;
     --help|-h)
@@ -154,7 +160,7 @@ else
 fi
 
 run_cmd env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stageb_cli train-student \
-  --labels "$TRAIN_LABELS_DIR" --features-source synthetic-smoke --out "$STUDENT_DIR" --steps "$STEPS" --device cpu
+  --labels "$TRAIN_LABELS_DIR" --features-source synthetic-smoke --out "$STUDENT_DIR" --steps "$STEPS" --device "$DEVICE"
 
 run_cmd mkdir -p "$(dirname "$SCHEDULER_JSON")"
 run_cmd env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stageb_cli run-scheduler \

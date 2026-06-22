@@ -5,6 +5,8 @@ import torch
 from .stageb_refresh_contracts import StageBRefreshDecisionArtifact
 from .stageb_refresh_eval_types import EvalJsonValue, StageBRefreshEvalInputs
 
+MAX_EXACT_KENDALL_ITEMS = 2048
+
 
 def e1_correlation(
     teacher: torch.Tensor,
@@ -176,6 +178,9 @@ def spearman(left: torch.Tensor, right: torch.Tensor) -> float:
 
 
 def kendall(left: torch.Tensor, right: torch.Tensor) -> float:
+    if left.numel() > MAX_EXACT_KENDALL_ITEMS:
+        indices = torch.linspace(0, left.numel() - 1, MAX_EXACT_KENDALL_ITEMS, dtype=torch.long)
+        return kendall(left[indices], right[indices])
     concordant = 0
     discordant = 0
     for first in range(int(left.numel())):
