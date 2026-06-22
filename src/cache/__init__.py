@@ -16,6 +16,7 @@ __all__ = [
     "dCache",
     "PrefixCache",
     "dLLMCache",
+    "d2Cache",
     "BlockdCache",
 ]
 
@@ -30,6 +31,10 @@ def __getattr__(name: str) -> type[dCache]:
             from .dllm_cache import dLLMCache
 
             return dLLMCache
+        case "d2Cache":
+            from .d2cache import d2Cache
+
+            return d2Cache
         case "PrefixCache":
             from .prefix_cache import PrefixCache
 

@@ -8,7 +8,7 @@ MODEL_CACHE="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base"
 MODEL_NAME="LLaDA-8B-Base"
 DEVICE="${DLLM_DEVICE:-cuda:1}"
 DTYPE="bfloat16"
-ATTENTION_IMPL="sdpa"
+ATTENTION_IMPL="eager"
 LIMIT=1
 MAX_NEW_TOKENS=128
 BLOCK_LENGTH=32
@@ -30,7 +30,7 @@ Options:
   --model-cache PATH     Local LLaDA model cache path.
   --device DEVICE        Torch device. Default: ${DLLM_DEVICE:-cuda:1}
   --dtype DTYPE          Torch dtype. Default: bfloat16
-  --attention-impl IMPL  Attention implementation. Default: sdpa
+  --attention-impl IMPL  Attention implementation. Default: eager
   --limit N              Sample count. Default: 1
   --max-new-tokens N     Generated token budget. Default: 128
   --block-length N       Block length. Default: 32

@@ -88,7 +88,7 @@ sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
   --out-root experiments/EXP-20260622-refresh-value-scheduling/runs/llada-benchmark-$(date -u +%Y%m%dT%H%M%SZ) \
   --limit 10 \
   --policies "origin dllm-cache-local refresh-value-online d2cache-local" \
-  --d2cache-results /workspace/dllm/d2Cache/outputs/path/to/results.json \
+  --attention-impl eager \
   --trace experiments/EXP-20260622-refresh-value-scheduling/runs/pilot-300/trace
 ```
 
@@ -97,21 +97,22 @@ latency, token throughput, CUDA peak memory, and per-sample predictions. Each
 real-generate policy row also exposes the d2Cache-style metric names
 `accuracy`, `throughput`, `tps`, `full_throughput`, `full_tps`, `latency`,
 `total_time`, `input_length`, and `peak_memory_allocated_GB`, so origin,
-dLLM-Cache-local, and refresh-value-online can be compared with the same table
-schema used by d2Cache's `eval.py`. The
-`origin`, `dllm-cache-local`, and `refresh-value-online` policies execute real
-LLaDA generation through this repository. `refresh-value-online` is the Stage-B
+dLLM-Cache-local, refresh-value-online, and d2Cache-local can be compared with
+the same table schema used by d2Cache's `eval.py`. The
+`origin`, `dllm-cache-local`, `refresh-value-online`, and `d2cache-local`
+policies execute real LLaDA generation through this repository. d2Cache-local
+requires `--attention-impl eager` because its attention rollout needs attention
+weights. `refresh-value-online` is the Stage-B
 online proxy runtime cache: active query positions are always refreshed, then a
 cheap age/confidence/mask-state proxy chooses up to `--budget` extra response
-positions between full refreshes. `d2cache-local` is reported as
-`scheduler_only` because this repository does not contain a real d2Cache
-forward executor. The benchmark sets `eviction_enabled` to `false`; this
-Stage-B work is refresh scheduling, not KV eviction.
+positions between full refreshes. The benchmark sets `eviction_enabled` to
+`false`; this Stage-B work is refresh scheduling, not KV eviction.
 
 Official d2Cache runs write `results.json` from `/workspace/dllm/d2Cache/eval.py`.
 When `--d2cache-results` is provided, this benchmark adds the d2Cache row under
-`external_baseline_metrics`. The normalized fields come from d2Cache's own
-output: task accuracy (`exact_match`, `acc`, `math_verify`, or `pass@1`),
+`external_baseline_metrics` for cross-checking official lm-eval runs. The
+normalized fields come from d2Cache's own output: task accuracy (`exact_match`,
+`acc`, `math_verify`, or `pass@1`),
 `throughput`, `tps`, `full_throughput`, `full_tps`, `latency`, `total_time`,
 `input_length`, and `peak_memory_allocated_GB`.
 

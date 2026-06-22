@@ -48,6 +48,7 @@ def vanilla_generate(
     factor: float | None = None,
     output_hidden_states: bool = False,
     output_probs: bool = False,
+    output_attentions: bool | None = None,
     oracle_capture: "OracleCapture | None" = None,
     cache: dCache | None = None,
 ) -> DecodeRecord:
@@ -116,7 +117,7 @@ def vanilla_generate(
 
     deltas = []
     block_idx = 0
-    output_attentions = output_attentions_for_capture(oracle_capture)
+    output_attentions = output_attentions or output_attentions_for_capture(oracle_capture)
 
     while True:
         block_mask = get_block_mask(

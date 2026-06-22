@@ -79,7 +79,7 @@ def _summary_row(policy: str, results: Sequence[StageBLLaDASampleResult]) -> dic
     if not selected:
         return {
             "policy": policy,
-            "execution_status": "scheduler_only" if policy == "d2cache-local" else "not_run",
+            "execution_status": "not_run",
             "accuracy": 0.0,
             "exact_match": 0.0,
             "strict_exact_match": 0.0,

@@ -26,7 +26,7 @@ from .stagea_llada_trace import _load_llada_runtime
 
 STOP_WORDS: tuple[str, ...] = ("Question:", "</s>", "<|im_end|>")
 IMPLEMENTED_REAL_POLICIES: frozenset[StageBLLaDAPolicy] = frozenset(
-    {"origin", "dllm-cache-local", "refresh-value-online"}
+    {"origin", "dllm-cache-local", "d2cache-local", "refresh-value-online"}
 )
 
 
@@ -102,6 +102,12 @@ def _validate_config(config: StageBLLaDABenchmarkConfig) -> None:
                 continue
             case unreachable:
                 assert_never(unreachable)
+    if "d2cache-local" in config.policies and config.attention_impl != "eager":
+        raise RecordSchemaError(
+            "attention_impl",
+            'eager when policy includes d2cache-local',
+            config.attention_impl,
+        )
 
 
 def _run_one_sample(
@@ -134,6 +140,7 @@ def _run_one_sample(
             eos_token_id=tokenizer.eos_token_id,
             stop_until_eos=False,
             cache_cls=cache_cls,
+            output_attentions=(policy == "d2cache-local"),
             ignore_unknown_args="ignore",
         )
     latency = perf_counter() - start
@@ -189,7 +196,16 @@ def _cache_cls(
                 mask_token_id=mask_token_id,
             )
         case "d2cache-local":
-            raise RecordSchemaError("policy", "implemented real LLaDA policy", policy)
+            from src.cache import d2Cache
+
+            return lambda model_config: d2Cache(
+                model_config,
+                rollout_p=0.1,
+                current_k=32,
+                sigma=10.0,
+                inflate_w=4,
+                mask_token_id=mask_token_id,
+            )
         case unreachable:
             assert_never(unreachable)
 

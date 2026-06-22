@@ -26,7 +26,7 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
                 policies=("origin", "dllm-cache-local", "d2cache-local"),
                 device="cuda:0",
                 dtype="bfloat16",
-                attention_impl="sdpa",
+                attention_impl="eager",
                 limit=1,
                 max_new_tokens=16,
                 block_length=8,
@@ -59,8 +59,8 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
             self.assertEqual(payload["status"], "blocked_by_doctor")
             self.assertEqual(written["doctor_status"], "blocked")
 
-    def test_report_marks_d2cache_as_scheduler_only_and_eviction_disabled(self) -> None:
-        # Given: one real origin result and a requested d2Cache policy without real executor support.
+    def test_report_marks_missing_d2cache_result_as_not_run_and_eviction_disabled(self) -> None:
+        # Given: one real origin result and a requested d2Cache policy with no sample result.
         from future_utility.stageb_llada_benchmark_report import build_stageb_llada_report
         from future_utility.stageb_llada_benchmark_types import (
             StageBLLaDABenchmarkConfig,
@@ -113,10 +113,37 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
         self.assertEqual(rows["origin"]["total_time"], 2.0)
         self.assertEqual(rows["origin"]["input_length"], 12.0)
         self.assertAlmostEqual(float(rows["origin"]["peak_memory_allocated_GB"]), 1024 / (1024.0**3))
-        self.assertEqual(rows["d2cache-local"]["execution_status"], "scheduler_only")
+        self.assertEqual(rows["d2cache-local"]["execution_status"], "not_run")
         self.assertEqual(rows["d2cache-local"]["throughput"], 0.0)
         self.assertEqual(rows["d2cache-local"]["tps"], 0.0)
         self.assertEqual(report["eviction_enabled"], False)
+
+    def test_d2cache_local_routes_to_real_cache_class(self) -> None:
+        # Given: the d2Cache benchmark policy is selected.
+        from future_utility.stageb_llada_benchmark import _cache_cls
+        from future_utility.stageb_llada_benchmark_types import StageBLLaDABenchmarkConfig
+        from src.cache import d2Cache
+
+        config = StageBLLaDABenchmarkConfig(
+            dataset_path=Path("gsm8k.jsonl"),
+            out=Path("out.json"),
+            model_path=Path("model"),
+            model_name="LLaDA-8B-Base",
+            policies=("d2cache-local",),
+            device="cuda:0",
+            dtype="bfloat16",
+            attention_impl="eager",
+            limit=1,
+            max_new_tokens=16,
+            block_length=16,
+        )
+
+        # When: the policy is resolved for generation.
+        cache_factory = _cache_cls("d2cache-local", config, mask_token_id=126336)
+
+        # Then: it builds the actual d2Cache executor instead of a scheduler placeholder.
+        cache = cache_factory(type("Config", (), {"num_attention_heads": 2, "num_key_value_heads": 2})())
+        self.assertIsInstance(cache, d2Cache)
 
     def test_policy_parser_rejects_unknown_policy(self) -> None:
         # Given / When / Then: unsupported policy names fail before a run starts.
@@ -134,6 +161,30 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
 
         # Then: the policy can be routed to a real generate cache implementation.
         self.assertEqual(policies, ("origin", "refresh-value-online"))
+
+    def test_d2cache_local_requires_eager_attention(self) -> None:
+        # Given: d2Cache is requested with an attention backend that cannot return weights.
+        from future_utility.records import RecordSchemaError
+        from future_utility.stageb_llada_benchmark import benchmark_stageb_llada
+        from future_utility.stageb_llada_benchmark_types import StageBLLaDABenchmarkConfig
+
+        config = StageBLLaDABenchmarkConfig(
+            dataset_path=Path("gsm8k.jsonl"),
+            out=Path("out.json"),
+            model_path=Path("model"),
+            model_name="LLaDA-8B-Base",
+            policies=("d2cache-local",),
+            device="cuda:0",
+            dtype="bfloat16",
+            attention_impl="sdpa",
+            limit=1,
+            max_new_tokens=16,
+            block_length=16,
+        )
+
+        # When / Then: the benchmark rejects the run before model loading.
+        with self.assertRaises(RecordSchemaError):
+            benchmark_stageb_llada(config)
 
     def test_runtime_refresh_value_cache_selects_active_block_and_budget(self) -> None:
         # Given: a decode frame with one active block position and stale decoded context.
