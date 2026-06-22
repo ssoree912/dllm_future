@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import pickle
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import FrozenInstanceError, dataclass, field
 from pathlib import Path
+from types import TracebackType
 from typing import Final, TypeAlias
 
 import torch
@@ -16,6 +17,12 @@ SCHEMA_VERSION: Final = 1
 JsonValue: TypeAlias = bool | float | int | str
 Metadata: TypeAlias = Mapping[str, JsonValue]
 ArtifactValue: TypeAlias = JsonValue | Metadata | torch.Tensor | tuple[int, ...]
+RecordSchemaErrorInternalValue: TypeAlias = (
+    TracebackType | BaseException | bool | list[str] | None
+)
+RECORD_SCHEMA_ERROR_INTERNAL_ATTRS: Final = frozenset(
+    {"__traceback__", "__context__", "__cause__", "__suppress_context__", "__notes__"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,6 +33,20 @@ class RecordSchemaError(ValueError):
 
     def __str__(self) -> str:
         return f"{self.name} expected {self.expected}, got {self.actual}"
+
+
+def _set_record_schema_error_attr(
+    error: RecordSchemaError,
+    name: str,
+    value: RecordSchemaErrorInternalValue,
+) -> None:
+    if name in RECORD_SCHEMA_ERROR_INTERNAL_ATTRS:
+        BaseException.__setattr__(error, name, value)
+        return
+    raise FrozenInstanceError(f"cannot assign to field {name!r}")
+
+
+RecordSchemaError.__setattr__ = _set_record_schema_error_attr
 
 
 @dataclass(frozen=True, slots=True)

@@ -99,7 +99,7 @@ ATTENTION_LABEL_DIR="$LABEL_ROOT/future-attention"
 GRADIENT_LABEL_DIR="$LABEL_ROOT/gradient"
 LOO_LABEL_DIR="$LABEL_ROOT/loo"
 STUDENT_FEATURE_DIR="$OUT_ROOT/student-features/future-attention"
-EVAL_PATH="$OUT_ROOT/gates/gate-1-oracle-gap.json"
+EVAL_PATH="$OUT_ROOT/gates/gate-1-signal-quality.json"
 STUDENT_DIR="$OUT_ROOT/student"
 
 run_cmd() {

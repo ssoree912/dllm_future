@@ -1,0 +1,6 @@
+{
+  "rows": [],
+  "source": "populate_with_export_paper_json.sh",
+  "stage": "B",
+  "table": "cost_budget"
+}

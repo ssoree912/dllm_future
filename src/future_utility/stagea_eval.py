@@ -115,6 +115,20 @@ def _reject_legacy_summary_file(path: Path) -> None:
 
 
 def _assert_forbidden_keys_absent(payload: dict[str, JsonNode]) -> None:
-    leaked = FORBIDDEN_STAGEA_KEYS.intersection(payload.keys())
+    leaked = _forbidden_keys_in_node(payload)
     if leaked:
         raise RecordSchemaError("stagea eval json", "no memory/TPS/latency keys", ",".join(sorted(leaked)))
+
+
+def _forbidden_keys_in_node(value: JsonNode) -> frozenset[str]:
+    if isinstance(value, dict):
+        leaked = set(FORBIDDEN_STAGEA_KEYS.intersection(value.keys()))
+        for child in value.values():
+            leaked.update(_forbidden_keys_in_node(child))
+        return frozenset(leaked)
+    if isinstance(value, list):
+        leaked: set[str] = set()
+        for child in value:
+            leaked.update(_forbidden_keys_in_node(child))
+        return frozenset(leaked)
+    return frozenset()

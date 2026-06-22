@@ -1,0 +1,13 @@
+{
+  "columns": [
+    "signal",
+    "spearman",
+    "kendall",
+    "ndcg_at_budget",
+    "recall_at_budget"
+  ],
+  "rows": [],
+  "source": "populate_with_export_paper_json.sh",
+  "stage": "B",
+  "table": "correlation"
+}

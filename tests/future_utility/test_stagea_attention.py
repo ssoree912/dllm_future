@@ -10,6 +10,61 @@ from future_utility.records import ArtifactValue
 
 
 class StageAAttentionTeacherTests(unittest.TestCase):
+    def test_llada_payload_labels_current_and_future_attention(self) -> None:
+        # Given: a fake-real LLaDA trace carries explicit current, horizon, and value-norm attention payloads.
+        from future_utility.stagea_attention import build_attention_label
+
+        payload = _llada_attention_payload()
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "llada-trace.pt"
+            torch.save(payload, path)
+
+            # When: each attention teacher builds labels directly from that trace payload.
+            current = build_attention_label(path, teacher="current-attention")
+            future = build_attention_label(path, teacher="future-attention")
+            value_norm = build_attention_label(path, teacher="future-attention-value-norm")
+
+        # Then: labels preserve the LLaDA backend and use the provided attention tensors.
+        self.assertEqual(current.teacher_name, "current_attention_baseline")
+        self.assertEqual(future.teacher_name, "future_attention_teacher")
+        self.assertEqual(value_norm.teacher_name, "future_attention_value_norm")
+        self.assertEqual(current.cost_metadata["backend"], "llada")
+        self.assertEqual(future.cost_metadata["backend"], "llada")
+        self.assertEqual(value_norm.cost_metadata["backend"], "llada")
+        self.assertAlmostEqual(float(current.utility_raw[0, 0]), 7.0)
+        self.assertAlmostEqual(float(current.utility_raw[0, 1]), 0.75)
+        self.assertAlmostEqual(float(future.utility_raw[0, 0]), 0.3)
+        self.assertAlmostEqual(float(future.utility_raw[0, 1]), 5.0)
+        self.assertAlmostEqual(float(value_norm.utility_raw[0, 0]), 0.6)
+        self.assertAlmostEqual(float(value_norm.utility_raw[0, 1]), 15.0)
+        self.assertEqual(current.cost_metadata["uses_attention_at_inference"], False)
+        self.assertEqual(future.cost_metadata["uses_attention_at_inference"], False)
+        self.assertEqual(value_norm.cost_metadata["uses_attention_at_inference"], False)
+
+    def test_llada_payload_rejects_incomplete_horizon_attention(self) -> None:
+        # Given: a fake-real LLaDA trace is missing one required horizon query row.
+        from future_utility.records import RecordSchemaError
+        from future_utility.stagea_attention import build_attention_label
+
+        payload = _llada_attention_payload()
+        payload["horizon_attention_query_positions"] = torch.tensor([4], dtype=torch.long)
+        payload["horizon_attention_weights"] = torch.tensor(
+            [[[0.0, 0.0, 0.2, 3.0, 0.0, 0.0, 0.0, 0.0]]],
+            dtype=torch.float32,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "llada-trace.pt"
+            torch.save(payload, path)
+
+            # When / Then: the missing horizon event is rejected as schema-invalid input.
+            with self.assertRaises(RecordSchemaError) as error:
+                build_attention_label(path, teacher="future-attention")
+
+        self.assertIn("horizon_attention_query_positions", str(error.exception))
+        self.assertIn("missing (5,)", str(error.exception))
+
     def test_current_and_future_attention_can_rank_different_candidates(self) -> None:
         # Given: decision-state attention favors candidate 2, while future horizon attention favors candidate 3.
         from future_utility.stagea_attention import build_attention_label
@@ -184,6 +239,15 @@ def _attention_payload() -> dict[str, ArtifactValue]:
             "value_norms": torch.tensor([[1.0, 1.0, 2.0, 3.0, 1.0, 1.0, 1.0, 1.0]], dtype=torch.float32),
         }
     )
+    return payload
+
+
+def _llada_attention_payload() -> dict[str, ArtifactValue]:
+    payload = _attention_payload()
+    cost_metadata = dict(payload["cost_metadata"])
+    cost_metadata["backend"] = "llada"
+    cost_metadata["trace_hash"] = "llada-attention"
+    payload["cost_metadata"] = cost_metadata
     return payload
 
 

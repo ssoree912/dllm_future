@@ -26,7 +26,8 @@ All output paths must be new. The scripts refuse to run into an existing
 ```sh
 cd /workspace/dllm/d_future
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "${DLLM_PYTHON:-/opt/conda/envs/dllm/bin/python}" \
-  -m future_utility.stagea_cli doctor --json
+  -m future_utility.stagea_cli doctor --json \
+  --model-cache ../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base
 ```
 
 ## Smoke
@@ -59,29 +60,41 @@ sh experiments/EXP-20260620-blockwise-future-utility/run_pilot.sh --dry-run --pr
 sh experiments/EXP-20260620-blockwise-future-utility/run_pilot.sh --dry-run --prompts 1200
 ```
 
-## 3-GPU Teacher Extraction
+## Real LLaDA Attention Pilot
 
-The current LLaDA collector blocks before writing eager-attention traces because
-current/future attention labels require saved attention tensors. Do not run
-attention label extraction on LLaDA traces until `collect-trace --backend llada`
-reports that the attention capture payload is available. The synthetic smoke is
-the executable end-to-end path for attention, gradient, LOO, and student
-distillation.
-
-The command below is a structured preflight/blocker check for the real backend.
-Use a fresh `RUN_ROOT`.
+Run doctor first. Continue only when the JSON reports `"status": "ready"`.
+Use a fresh `RUN_ROOT`; the pilot commands below write one real eager-attention
+trace, the three supported real attention labels, and a Stage-A Gate 1 signal
+quality report.
 
 ```sh
 cd /workspace/dllm/d_future
-RUN_ROOT=experiments/EXP-20260620-blockwise-future-utility/runs/pilot-300-$(date -u +%Y%m%dT%H%M%SZ)
+RUN_ROOT=experiments/EXP-20260620-blockwise-future-utility/runs/real-attention-limit1-$(date -u +%Y%m%dT%H%M%SZ)
 TRACE_DIR="$RUN_ROOT/trace"
+LABEL_ROOT="$RUN_ROOT/labels"
+GATE_DIR="$RUN_ROOT/gates"
 PYTHON_BIN="${DLLM_PYTHON:-/opt/conda/envs/dllm/bin/python}"
+mkdir -p "$GATE_DIR"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli doctor \
+  --json --model-cache ../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli collect-trace \
   --backend llada --model-path ../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base \
   --model-name LLaDA-8B-Base --device cuda:0 --dtype bfloat16 --attention-impl eager \
-  --dataset ../data/gsm8k/test.jsonl --limit 300 --max-new-tokens 128 --block-length 32 \
+  --dataset ../data/gsm8k/test.jsonl --limit 1 --max-new-tokens 128 --block-length 32 \
   --out "$TRACE_DIR"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli label \
+  --teacher current-attention --records "$TRACE_DIR" --out "$LABEL_ROOT/current-attention"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli label \
+  --teacher future-attention --records "$TRACE_DIR" --out "$LABEL_ROOT/future-attention"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli label \
+  --teacher future-attention-value-norm --records "$TRACE_DIR" --out "$LABEL_ROOT/future-attention-value-norm"
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stagea_cli eval-signals \
+  --records "$TRACE_DIR" --labels-root "$LABEL_ROOT" --retention 0.50 \
+  --out "$GATE_DIR/gate-1-signal-quality.json"
 ```
+
+This Stage-A eval is signal quality only. It does not claim resource transfer,
+physical cache deletion, or serving performance.
 
 ## Gate Commands
 
@@ -93,7 +106,7 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "${DLLM_PYTHON:-/opt/conda/envs/dllm/bi
   -m unittest tests.future_utility.test_stagea_visibility.StageAVisibilityInterventionTests.test_all_keep_equals_dense_and_single_drop_masks_only_active_candidate_edges -v
 ```
 
-Gate 1 oracle gap:
+Gate 1 signal quality:
 
 ```sh
 cd /workspace/dllm/d_future
@@ -102,10 +115,14 @@ PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "${DLLM_PYTHON:-/opt/conda/envs/dllm/bi
   --records experiments/EXP-20260620-blockwise-future-utility/runs/smoke/trace \
   --labels-root experiments/EXP-20260620-blockwise-future-utility/runs/smoke/labels \
   --retention 0.50 \
-  --out experiments/EXP-20260620-blockwise-future-utility/runs/smoke/gates/gate-1-oracle-gap.json
+  --out experiments/EXP-20260620-blockwise-future-utility/runs/smoke/gates/gate-1-signal-quality.json
 ```
 
-Gate 2 gradient fidelity:
+Gate 2 synthetic gradient/LOO fidelity; real backend deferred:
+
+The commands below are synthetic Stage-A checks. Real LLaDA gradient and LOO
+teachers are deferred until replay or ablation capture is implemented for the
+real backend.
 
 ```sh
 cd /workspace/dllm/d_future

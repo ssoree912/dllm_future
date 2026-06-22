@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Protocol, TypeAlias
 
 import torch
 from transformers import AutoTokenizer
@@ -17,6 +17,41 @@ from .records import JsonValue, RecordSchemaError
 if TYPE_CHECKING:
     from .oracle_decode import OracleDecodeConfig
 
+TorchDevice: TypeAlias = str | torch.device
+
+
+class LLaDATokenizer(Protocol):
+    eos_token_id: int | None
+
+    def add_special_tokens(self, special_tokens_dict: Mapping[str, str]) -> int: ...
+
+    def encode(self, text: str, *, add_special_tokens: bool) -> list[int]: ...
+
+
+class LLaDAForwardOutput(Protocol):
+    attentions: Sequence[torch.Tensor]
+    hidden_states: Sequence[torch.Tensor]
+    logits: torch.Tensor
+
+
+class LLaDAModel(Protocol):
+    device: TorchDevice
+    dtype: torch.dtype
+
+    def to(self, device: str) -> "LLaDAModel": ...
+
+    def eval(self) -> None: ...
+
+    def __call__(
+        self,
+        input_ids: torch.Tensor,
+        *,
+        attention_mask: torch.Tensor,
+        output_hidden_states: bool,
+        output_attentions: bool,
+        use_cache: bool,
+    ) -> LLaDAForwardOutput: ...
+
 
 def collect_llada_oracle_records(
     *,
@@ -28,7 +63,7 @@ def collect_llada_oracle_records(
 ) -> list[Path]:
     report = inspect_llada_environment()
     if report.status != "ready":
-        blockers = "; ".join(report.blockers)
+        blockers = ", ".join(report.blockers)
         raise RecordSchemaError("llada backend blocked", "ready CUDA environment", blockers)
     samples = select_jsonl_samples(
         dataset_path,
@@ -54,13 +89,17 @@ def collect_llada_oracle_records(
     return written
 
 
-def _load_model_and_tokenizer(*, model_path: str, config: "OracleDecodeConfig") -> tuple[Any, Any]:
+def _load_model_and_tokenizer(*, model_path: str, config: "OracleDecodeConfig") -> tuple[LLaDAModel, LLaDATokenizer]:
     from src.models import LLaDAModelLM
 
     trust_remote_code = should_trust_remote_code(model_path)
-    tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True, trust_remote_code=trust_remote_code)
+    tokenizer: LLaDATokenizer = AutoTokenizer.from_pretrained(
+        model_path,
+        local_files_only=True,
+        trust_remote_code=trust_remote_code,
+    )
     tokenizer.add_special_tokens({"mask_token": "<|mdm_mask|>"})
-    model = LLaDAModelLM.from_pretrained(
+    model: LLaDAModel = LLaDAModelLM.from_pretrained(
         model_path,
         local_files_only=True,
         trust_remote_code=trust_remote_code,
@@ -75,8 +114,8 @@ def _build_real_forward_record(
     *,
     sample: Mapping[str, JsonValue],
     source_index: int,
-    model: Any,
-    tokenizer: Any,
+    model: LLaDAModel,
+    tokenizer: LLaDATokenizer,
     config: "OracleDecodeConfig",
 ) -> OracleRecord:
     prompt_ids, answer_ids = _tokenize_sample(sample, tokenizer=tokenizer, max_decode_tokens=config.max_decode_tokens)
@@ -110,7 +149,7 @@ def _record_from_outputs(
     input_ids: torch.Tensor,
     prompt_len: int,
     answer_ids: list[int],
-    outputs: Any,
+    outputs: LLaDAForwardOutput,
     capture: OracleCapture,
     config: "OracleDecodeConfig",
 ) -> OracleRecord:
@@ -127,8 +166,11 @@ def _record_from_outputs(
         [outputs.attentions[idx][0, :, decode_indices, :].detach().cpu().permute(1, 0, 2) for idx in layer_indices],
         dim=0,
     )
-    key_states = torch.stack([capture.latest_post_cache_kv(layer_idx=idx).key_states[0] for idx in layer_indices], dim=0)
-    value_states = torch.stack([capture.latest_post_cache_kv(layer_idx=idx).value_states[0] for idx in layer_indices], dim=0)
+    key_states = None
+    value_states = None
+    if config.storage == "full":
+        key_states = torch.stack([capture.latest_post_cache_kv(layer_idx=idx).key_states[0] for idx in layer_indices], dim=0)
+        value_states = torch.stack([capture.latest_post_cache_kv(layer_idx=idx).value_states[0] for idx in layer_indices], dim=0)
     metadata = _metadata(sample=sample, source_index=source_index, config=config)
     return OracleRecord(
         sample_id=_sample_id(sample, source_index),
@@ -157,12 +199,13 @@ def _record_from_outputs(
     )
 
 
-def _metadata(*, sample: Mapping[str, JsonValue], source_index: int, config: "OracleDecodeConfig"):
+def _metadata(*, sample: Mapping[str, JsonValue], source_index: int, config: "OracleDecodeConfig") -> dict[str, JsonValue]:
     sampling_metadata = derive_sampling_metadata(sample)
     return {
         "full_kv_oracle": True,
         "oracle_backend": "llada",
         "oracle_mode": "teacher_forced_forward",
+        "storage": config.storage,
         "model_path": config.model_path,
         "dataset_source_index": source_index,
         "sampling_strategy": config.sampling_strategy,
@@ -178,7 +221,7 @@ def _metadata(*, sample: Mapping[str, JsonValue], source_index: int, config: "Or
 def _tokenize_sample(
     sample: Mapping[str, JsonValue],
     *,
-    tokenizer: Any,
+    tokenizer: LLaDATokenizer,
     max_decode_tokens: int,
 ) -> tuple[list[int], list[int]]:
     question = _string_field(sample, "question", fallback="")

@@ -1,0 +1,78 @@
+{
+  "stage": "B",
+  "checked_at": "2026-06-22",
+  "entries": [
+    {
+      "name": "Fast-dLLM",
+      "url": "https://github.com/NVlabs/Fast-dLLM",
+      "paper_url": "https://arxiv.org/abs/2505.22618",
+      "status": "external_repo_target",
+      "decision": "run_when_repo_path_is_provided",
+      "command": "python -m future_utility.stageb_cli run-baseline --baseline fast-dllm --repo $FAST_DLLM_REPO --out $OUT_ROOT/fast-dllm.json"
+    },
+    {
+      "name": "dKV-Cache",
+      "url": "https://github.com/horseee/dkv-cache",
+      "paper_url": "https://arxiv.org/abs/2505.15781",
+      "status": "external_repo_target",
+      "decision": "run_when_repo_path_is_provided",
+      "command": "python -m future_utility.stageb_cli run-baseline --baseline dkv-cache --repo $DKV_CACHE_REPO --out $OUT_ROOT/dkv-cache.json"
+    },
+    {
+      "name": "dLLM-Cache",
+      "url": "https://github.com/maomaocun/dLLM-cache",
+      "paper_url": "https://arxiv.org/abs/2506.06295",
+      "status": "external_repo_target",
+      "decision": "run_when_repo_path_is_provided",
+      "command": "python -m future_utility.stageb_cli run-baseline --baseline dllm-cache --repo $DLLM_CACHE_REPO --out $OUT_ROOT/dllm-cache.json"
+    },
+    {
+      "name": "d2Cache",
+      "url": "https://github.com/Kamichanw/d2Cache",
+      "paper_url": "https://arxiv.org/abs/2509.23094",
+      "status": "local_baseline",
+      "decision": "run_local_policy",
+      "command": "python -m future_utility.stageb_cli run-scheduler --policy d2cache-local --trace $TRACE_DIR --budget $BUDGET --period $PERIOD --out $OUT_ROOT/d2cache-local.json"
+    },
+    {
+      "name": "DyLLM",
+      "url": "https://arxiv.org/abs/2603.08026",
+      "paper_url": "https://arxiv.org/abs/2603.08026",
+      "status": "external_code_path_not_checked_in",
+      "decision": "run_when_code_path_is_provided",
+      "command": "python -m future_utility.stageb_cli run-baseline --baseline dyllm --repo $DYLLM_REPO --out $OUT_ROOT/dyllm.json"
+    },
+    {
+      "name": "Elastic",
+      "url": "https://github.com/VILA-Lab/Elastic-Cache",
+      "paper_url": "https://github.com/VILA-Lab/Elastic-Cache",
+      "status": "concurrent_related_work",
+      "decision": "discussion_only",
+      "command": null
+    },
+    {
+      "name": "SPA",
+      "url": "https://github.com/wenhao728/spa-cache",
+      "paper_url": "https://github.com/wenhao728/spa-cache",
+      "status": "concurrent_related_work",
+      "decision": "discussion_only",
+      "command": null
+    },
+    {
+      "name": "Entropy",
+      "url": "https://github.com/mscheong01/EntropyCache",
+      "paper_url": "https://arxiv.org/abs/2603.18489",
+      "status": "concurrent_related_work",
+      "decision": "discussion_only",
+      "command": null
+    },
+    {
+      "name": "COVER",
+      "url": "https://github.com/AIDASLab/Awesome-Diffusion-LLM",
+      "paper_url": "https://github.com/AIDASLab/Awesome-Diffusion-LLM",
+      "status": "concurrent_related_work",
+      "decision": "discussion_only",
+      "command": null
+    }
+  ]
+}

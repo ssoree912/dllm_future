@@ -1,0 +1,7 @@
+{
+  "plot": "negative_refresh_slices",
+  "slices": [],
+  "source": "populate_with_export_paper_json.sh",
+  "stage": "B",
+  "summary": {}
+}

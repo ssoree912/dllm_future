@@ -1,0 +1,5 @@
+{
+  "required_command": "future_utility.stageb_cli collect-trace --backend llada",
+  "stage": "B",
+  "status": "stageb_llada_backend_unavailable"
+}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from .evaluate_ablation import (
@@ -33,6 +34,13 @@ def main() -> int:
             print(json.dumps(report.to_jsonable(), sort_keys=True))
             return 0
         case "collect-oracle":
+            storage = "full" if args.debug_save_activations else args.storage
+            if storage == "full":
+                print(
+                    "warning: --storage full persists full per-sample key/value states "
+                    "(the dominant on-disk size); use only for debugging.",
+                    file=sys.stderr,
+                )
             try:
                 paths = collect_oracle_records(
                     dataset_path=Path(args.dataset),
@@ -50,6 +58,7 @@ def main() -> int:
                         layer_indices=tuple(range(int(args.num_layers))),
                         hidden_dim=int(args.hidden_dim),
                         num_heads=int(args.num_heads),
+                        storage=storage,
                     ),
                     limit=int(args.limit),
                 )
@@ -187,6 +196,12 @@ def _parser() -> argparse.ArgumentParser:
     collect.add_argument("--num-layers", type=int, default=1)
     collect.add_argument("--hidden-dim", type=int, default=4)
     collect.add_argument("--num-heads", type=int, default=2)
+    collect.add_argument("--storage", choices=["compact", "full"], default="compact")
+    collect.add_argument(
+        "--debug-save-activations",
+        action="store_true",
+        help="alias for --storage full; persists full per-sample key/value states (large).",
+    )
     sample_jsonl = subparsers.add_parser("sample-jsonl")
     sample_jsonl.add_argument("--dataset", required=True)
     sample_jsonl.add_argument("--limit", type=int, required=True)

@@ -1,0 +1,7 @@
+{
+  "checked_at": "2026-06-22",
+  "rows": [],
+  "source": "populate_with_export_paper_json.sh",
+  "stage": "B",
+  "table": "baseline_status"
+}

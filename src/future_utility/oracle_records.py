@@ -34,11 +34,15 @@ class OracleRecord:
     hidden_states: torch.Tensor
     logits_full: torch.Tensor
     attention: torch.Tensor
-    key_states: torch.Tensor
-    value_states: torch.Tensor
     token_weights: torch.Tensor
     metadata: Metadata = field(default_factory=dict)
     schema_version: int = ORACLE_SCHEMA_VERSION
+    # Optional heavy activations. Persisted only under storage="full"; the
+    # compact default drops them because no downstream consumer reads the saved
+    # K/V (gradient/LOO re-run the model from input_ids; attention labels use
+    # `attention`). See `OracleDecodeConfig.storage`.
+    key_states: torch.Tensor | None = None
+    value_states: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         _expect_version(self.schema_version)
@@ -52,8 +56,6 @@ class OracleRecord:
         _expect_rank("hidden_states", self.hidden_states, 3)
         _expect_rank("logits_full", self.logits_full, 2)
         _expect_rank("attention", self.attention, 4)
-        _expect_rank("key_states", self.key_states, 4)
-        _expect_rank("value_states", self.value_states, 4)
         _expect_rank("token_weights", self.token_weights, 1)
         _expect_non_empty("candidate_indices", self.candidate_indices.numel())
         _expect_non_empty("decode_indices", self.decode_indices.numel())
@@ -66,17 +68,15 @@ class OracleRecord:
         _expect_size("attention layers", len(self.layer_indices), self.attention.size(0))
         _expect_size("attention decode", self.decode_indices.numel(), self.attention.size(1))
         _expect_size("attention seq", self.input_ids.numel(), self.attention.size(3))
-        _expect_size("key layers", len(self.layer_indices), self.key_states.size(0))
-        _expect_size("value layers", len(self.layer_indices), self.value_states.size(0))
-        _expect_size("key seq", self.input_ids.numel(), self.key_states.size(2))
-        _expect_size("value seq", self.input_ids.numel(), self.value_states.size(2))
+        _expect_optional_kv("key", self.key_states, layers=len(self.layer_indices), seq=self.input_ids.numel())
+        _expect_optional_kv("value", self.value_states, layers=len(self.layer_indices), seq=self.input_ids.numel())
         _expect_size("token weights", self.decode_indices.numel(), self.token_weights.numel())
         _expect_positions("candidate_indices", self.candidate_indices, upper_bound=self.input_ids.numel())
         _expect_positions("decode_indices", self.decode_indices, upper_bound=self.input_ids.numel())
         _expect_real_metadata(self.metadata)
 
     def to_payload(self) -> dict[str, OracleValue]:
-        return {
+        payload: dict[str, OracleValue] = {
             "schema_version": self.schema_version,
             "sample_id": self.sample_id,
             "dataset_name": self.dataset_name,
@@ -97,11 +97,14 @@ class OracleRecord:
             "hidden_states": self.hidden_states.detach().cpu(),
             "logits_full": self.logits_full.detach().cpu(),
             "attention": self.attention.detach().cpu(),
-            "key_states": self.key_states.detach().cpu(),
-            "value_states": self.value_states.detach().cpu(),
             "token_weights": self.token_weights.detach().cpu(),
             "metadata": dict(self.metadata),
         }
+        if self.key_states is not None:
+            payload["key_states"] = self.key_states.detach().cpu()
+        if self.value_states is not None:
+            payload["value_states"] = self.value_states.detach().cpu()
+        return payload
 
 
 def save_oracle_record(record: OracleRecord, path: str | Path) -> None:
@@ -133,9 +136,9 @@ def load_oracle_record(path: str | Path) -> OracleRecord:
         hidden_states=_tensor(payload, "hidden_states"),
         logits_full=_tensor(payload, "logits_full"),
         attention=_tensor(payload, "attention"),
-        key_states=_tensor(payload, "key_states"),
-        value_states=_tensor(payload, "value_states"),
         token_weights=_tensor(payload, "token_weights"),
+        key_states=_optional_tensor(payload, "key_states"),
+        value_states=_optional_tensor(payload, "value_states"),
         metadata=_metadata(payload, "metadata"),
     )
 
@@ -158,6 +161,14 @@ def _expect_non_empty(name: str, size: int) -> None:
 def _expect_size(name: str, expected: int, actual: int) -> None:
     if expected != actual:
         raise RecordSchemaError(name, str(expected), str(actual))
+
+
+def _expect_optional_kv(name: str, tensor: torch.Tensor | None, *, layers: int, seq: int) -> None:
+    if tensor is None:
+        return
+    _expect_rank(f"{name}_states", tensor, 4)
+    _expect_size(f"{name} layers", layers, tensor.size(0))
+    _expect_size(f"{name} seq", seq, tensor.size(2))
 
 
 def _expect_positions(name: str, values: torch.Tensor, *, upper_bound: int) -> None:
@@ -194,6 +205,12 @@ def _tensor(payload: Mapping[str, OracleValue], key: str) -> torch.Tensor:
     if not isinstance(value, torch.Tensor):
         raise RecordSchemaError(key, "torch.Tensor", type(value).__name__)
     return value
+
+
+def _optional_tensor(payload: Mapping[str, OracleValue], key: str) -> torch.Tensor | None:
+    if key not in payload:
+        return None
+    return _tensor(payload, key)
 
 
 def _str(payload: Mapping[str, OracleValue], key: str) -> str:

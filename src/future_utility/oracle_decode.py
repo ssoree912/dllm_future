@@ -8,13 +8,19 @@ from pathlib import Path
 from typing import Literal, TypeAlias
 
 import torch
-import torch.nn.functional as F
 
 from .dataset_sampling import SamplingStrategy, derive_sampling_metadata, select_jsonl_samples
+from .oracle_decode_tensors import (
+    synthetic_attention,
+    synthetic_hidden_states,
+    synthetic_kv_states,
+    synthetic_logits,
+)
 from .oracle_records import OracleRecord, save_oracle_record
 from .records import JsonValue, RecordSchemaError
 
 OracleBackendName: TypeAlias = Literal["synthetic", "llada"]
+StoragePolicy: TypeAlias = Literal["compact", "full"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,6 +39,10 @@ class OracleDecodeConfig:
     hidden_dim: int = 4
     num_heads: int = 2
     vocab_size: int = 64
+    # "compact" (default) drops full per-sample key/value states from the saved
+    # record; "full" persists them for debugging. Not part of the decoding
+    # config hash because it does not change generated tokens, only persistence.
+    storage: StoragePolicy = "compact"
 
     @property
     def generation_config_json(self) -> str:
@@ -117,11 +127,13 @@ def build_synthetic_oracle_record(
     candidate_indices = torch.arange(prompt_len, dtype=torch.long)
     decode_indices = torch.arange(prompt_len, prompt_len + decode_count, dtype=torch.long)
     layer_indices = config.layer_indices
-    hidden_all = _hidden_states(input_ids, layer_indices, config.hidden_dim)
+    hidden_all = synthetic_hidden_states(input_ids, layer_indices, config.hidden_dim)
     hidden_candidates = hidden_all.index_select(dim=1, index=candidate_indices)
-    attention = _attention(layer_indices, decode_count, config.num_heads, seq_len)
-    key_states, value_states = _kv_states(input_ids, layer_indices, config.num_heads, config.hidden_dim)
-    logits = _logits(decode_ids, decode_count, config.vocab_size)
+    attention = synthetic_attention(layer_indices, decode_count, config.num_heads, seq_len)
+    key_states, value_states = (None, None)
+    if config.storage == "full":
+        key_states, value_states = synthetic_kv_states(input_ids, layer_indices, config.num_heads, config.hidden_dim)
+    logits = synthetic_logits(decode_ids, decode_count, config.vocab_size)
     sample_id = _sample_id(sample, index)
     split = _string_field(sample, "split", fallback="unknown")
     sampling_metadata = derive_sampling_metadata(sample)
@@ -151,6 +163,7 @@ def build_synthetic_oracle_record(
         metadata={
             "full_kv_oracle": True,
             "oracle_backend": "synthetic",
+            "storage": config.storage,
             "model_path": config.model_path,
             "dataset_source_index": index,
             "sampling_strategy": config.sampling_strategy,
@@ -188,6 +201,11 @@ def _validate_config(config: OracleDecodeConfig) -> None:
             pass
         case unreachable:
             raise RecordSchemaError("backend", "synthetic|llada", str(unreachable))
+    match config.storage:
+        case "compact" | "full":
+            pass
+        case unreachable:
+            raise RecordSchemaError("storage", "compact|full", str(unreachable))
     if config.max_decode_tokens <= 0:
         raise RecordSchemaError("max_decode_tokens", "> 0", str(config.max_decode_tokens))
     if config.hidden_dim <= 0:
@@ -216,58 +234,3 @@ def _tokenize(text: str) -> list[int]:
         return [0]
     return [1 + (sum(ord(char) for char in part) % 62) for part in parts]
 
-
-def _hidden_states(input_ids: torch.Tensor, layer_indices: tuple[int, ...], hidden_dim: int) -> torch.Tensor:
-    positions = torch.arange(input_ids.numel(), dtype=torch.float32)
-    dims = torch.arange(hidden_dim, dtype=torch.float32)
-    layers = []
-    for layer_idx in layer_indices:
-        base = input_ids.to(torch.float32).unsqueeze(-1)
-        layer = (base + positions.unsqueeze(-1) + dims + float(layer_idx + 1)) / 100.0
-        layers.append(layer)
-    return torch.stack(layers, dim=0)
-
-
-def _attention(
-    layer_indices: tuple[int, ...],
-    decode_count: int,
-    num_heads: int,
-    seq_len: int,
-) -> torch.Tensor:
-    positions = torch.arange(seq_len, dtype=torch.float32)
-    layers = []
-    for layer_idx in layer_indices:
-        decode_rows = []
-        for decode_idx in range(decode_count):
-            heads = []
-            for head_idx in range(num_heads):
-                scores = positions + float(layer_idx + decode_idx + head_idx + 1)
-                heads.append(F.softmax(scores, dim=-1))
-            decode_rows.append(torch.stack(heads, dim=0))
-        layers.append(torch.stack(decode_rows, dim=0))
-    return torch.stack(layers, dim=0)
-
-
-def _kv_states(
-    input_ids: torch.Tensor,
-    layer_indices: tuple[int, ...],
-    num_heads: int,
-    hidden_dim: int,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    head_dim = hidden_dim // num_heads
-    hidden = _hidden_states(input_ids, layer_indices, hidden_dim).reshape(
-        len(layer_indices),
-        input_ids.numel(),
-        num_heads,
-        head_dim,
-    )
-    key = hidden.permute(0, 2, 1, 3).contiguous()
-    value = (hidden + 0.5).permute(0, 2, 1, 3).contiguous()
-    return key, value
-
-
-def _logits(decode_ids: list[int], decode_count: int, vocab_size: int) -> torch.Tensor:
-    logits = torch.zeros((decode_count, vocab_size), dtype=torch.float32)
-    for row, token_id in enumerate(decode_ids):
-        logits[row, token_id % vocab_size] = 4.0
-    return logits
