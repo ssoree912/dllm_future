@@ -6,7 +6,7 @@ from typing import Literal, TypeAlias
 
 from .records import JsonValue
 
-StageBLLaDAPolicy = Literal["origin", "dllm-cache-local", "d2cache-local"]
+StageBLLaDAPolicy = Literal["origin", "dllm-cache-local", "d2cache-local", "refresh-value-online"]
 BenchmarkJsonValue: TypeAlias = JsonValue | list[dict[str, JsonValue]]
 
 

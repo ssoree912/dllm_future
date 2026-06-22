@@ -150,7 +150,7 @@ def _parser() -> argparse.ArgumentParser:
     benchmark_llada.add_argument("--limit", type=int, default=10)
     benchmark_llada.add_argument("--max-new-tokens", type=int, default=128)
     benchmark_llada.add_argument("--block-length", type=int, default=32)
-    benchmark_llada.add_argument("--policies", nargs="+", default=["origin", "dllm-cache-local", "d2cache-local"])
+    benchmark_llada.add_argument("--policies", nargs="+", default=["origin", "dllm-cache-local", "refresh-value-online", "d2cache-local"])
     benchmark_llada.add_argument("--trace")
     benchmark_llada.add_argument("--budget", type=int, default=4)
     benchmark_llada.add_argument("--period", type=int, default=16)

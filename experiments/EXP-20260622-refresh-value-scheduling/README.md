@@ -87,17 +87,20 @@ sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
   --dataset ../data/gsm8k/test.jsonl \
   --out-root experiments/EXP-20260622-refresh-value-scheduling/runs/llada-benchmark-$(date -u +%Y%m%dT%H%M%SZ) \
   --limit 10 \
-  --policies "origin dllm-cache-local d2cache-local" \
+  --policies "origin dllm-cache-local refresh-value-online d2cache-local" \
   --trace experiments/EXP-20260622-refresh-value-scheduling/runs/pilot-300/trace
 ```
 
 The output file is `llada_benchmark.json`. It reports per-policy exact match,
 latency, token throughput, CUDA peak memory, and per-sample predictions. The
-`origin` and `dllm-cache-local` policies execute real LLaDA generation through
-this repository. `d2cache-local` is reported as `scheduler_only` because this
-repository does not contain a real d2Cache forward executor. The benchmark
-sets `eviction_enabled` to `false`; this Stage-B work is refresh scheduling,
-not KV eviction.
+`origin`, `dllm-cache-local`, and `refresh-value-online` policies execute real
+LLaDA generation through this repository. `refresh-value-online` is the Stage-B
+online proxy runtime cache: active query positions are always refreshed, then a
+cheap age/confidence/mask-state proxy chooses up to `--budget` extra response
+positions between full refreshes. `d2cache-local` is reported as
+`scheduler_only` because this repository does not contain a real d2Cache
+forward executor. The benchmark sets `eviction_enabled` to `false`; this
+Stage-B work is refresh scheduling, not KV eviction.
 
 ## E1-E5 Pilot
 

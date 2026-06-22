@@ -7,13 +7,13 @@ from typing import assert_never
 
 import torch
 
-from src.cache import dLLMCache
 from src.generation import decode_final_frame, generate
 
 from .dataset_sampling import SampledJsonlRow, read_jsonl_rows
 from .generation_metrics import score_prediction
 from .llada_env import LLaDADoctorConfig, inspect_llada_environment
 from .records import JsonValue, RecordSchemaError
+from .runtime_refresh_cache import RuntimeRefreshValueCache
 from .stageb_llada_benchmark_report import build_stageb_llada_report, write_stageb_llada_report
 from .stageb_llada_benchmark_types import (
     BenchmarkJsonValue,
@@ -24,7 +24,9 @@ from .stageb_llada_benchmark_types import (
 from .stagea_llada_trace import _load_llada_runtime
 
 STOP_WORDS: tuple[str, ...] = ("Question:", "</s>", "<|im_end|>")
-IMPLEMENTED_REAL_POLICIES: frozenset[StageBLLaDAPolicy] = frozenset({"origin", "dllm-cache-local"})
+IMPLEMENTED_REAL_POLICIES: frozenset[StageBLLaDAPolicy] = frozenset(
+    {"origin", "dllm-cache-local", "refresh-value-online"}
+)
 
 
 def benchmark_stageb_llada(config: StageBLLaDABenchmarkConfig) -> dict[str, BenchmarkJsonValue]:
@@ -46,7 +48,15 @@ def benchmark_stageb_llada(config: StageBLLaDABenchmarkConfig) -> dict[str, Benc
     for policy in config.policies:
         if policy in IMPLEMENTED_REAL_POLICIES:
             for sample in samples:
-                results.append(_run_one_sample(policy=policy, sample=sample, model=model, tokenizer=tokenizer, config=config))
+                results.append(
+                    _run_one_sample(
+                        policy=policy,
+                        sample=sample,
+                        model=model,
+                        tokenizer=tokenizer,
+                        config=config,
+                    )
+                )
 
     report = build_stageb_llada_report(config=config, samples=samples, results=tuple(results))
     write_stageb_llada_report(config.out, report)
@@ -57,10 +67,14 @@ def parse_stageb_llada_policies(raw_policies: Sequence[str]) -> tuple[StageBLLaD
     parsed: list[StageBLLaDAPolicy] = []
     for policy in raw_policies:
         match policy:
-            case "origin" | "dllm-cache-local" | "d2cache-local":
+            case "origin" | "dllm-cache-local" | "d2cache-local" | "refresh-value-online":
                 parsed.append(policy)
             case _:
-                raise RecordSchemaError("policies", "origin|dllm-cache-local|d2cache-local", policy)
+                raise RecordSchemaError(
+                    "policies",
+                    "origin|dllm-cache-local|d2cache-local|refresh-value-online",
+                    policy,
+                )
     return tuple(parsed)
 
 
@@ -75,7 +89,7 @@ def _validate_config(config: StageBLLaDABenchmarkConfig) -> None:
         raise RecordSchemaError("policies", "at least one policy", "empty")
     for policy in config.policies:
         match policy:
-            case "origin" | "dllm-cache-local" | "d2cache-local":
+            case "origin" | "dllm-cache-local" | "d2cache-local" | "refresh-value-online":
                 continue
             case unreachable:
                 assert_never(unreachable)
@@ -94,7 +108,7 @@ def _run_one_sample(
     prompt_ids = tokenizer.encode(prompt, add_special_tokens=True)
     input_ids = torch.tensor([prompt_ids], dtype=torch.long, device=model.device)
     attention_mask = torch.ones_like(input_ids, dtype=torch.long, device=model.device)
-    cache_cls = _cache_cls(policy)
+    cache_cls = _cache_cls(policy, config, mask_token_id=int(tokenizer.mask_token_id))
     _reset_cuda_peak(model.device)
     start = perf_counter()
     with torch.no_grad():
@@ -139,12 +153,26 @@ def _run_one_sample(
     )
 
 
-def _cache_cls(policy: StageBLLaDAPolicy):
+def _cache_cls(
+    policy: StageBLLaDAPolicy,
+    config: StageBLLaDABenchmarkConfig,
+    *,
+    mask_token_id: int,
+):
     match policy:
         case "origin":
             return None
         case "dllm-cache-local":
+            from src.cache import dLLMCache
+
             return dLLMCache
+        case "refresh-value-online":
+            return lambda model_config: RuntimeRefreshValueCache(
+                model_config,
+                budget=config.budget,
+                full_refresh_period=config.period,
+                mask_token_id=mask_token_id,
+            )
         case "d2cache-local":
             raise RecordSchemaError("policy", "implemented real LLaDA policy", policy)
         case unreachable:

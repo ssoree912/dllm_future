@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -109,6 +110,53 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
 
         with self.assertRaises(RecordSchemaError):
             parse_stageb_llada_policies(("origin", "unknown-cache"))
+
+    def test_policy_parser_accepts_runtime_refresh_value_online(self) -> None:
+        # Given / When: the runtime online proxy policy is requested from the benchmark CLI.
+        from future_utility.stageb_llada_benchmark import parse_stageb_llada_policies
+
+        policies = parse_stageb_llada_policies(("origin", "refresh-value-online"))
+
+        # Then: the policy can be routed to a real generate cache implementation.
+        self.assertEqual(policies, ("origin", "refresh-value-online"))
+
+    def test_runtime_refresh_value_cache_selects_active_block_and_budget(self) -> None:
+        # Given: a decode frame with one active block position and stale decoded context.
+        import torch
+        from future_utility.runtime_refresh_cache import RuntimeRefreshValueCache
+        from src.cache.base import CacheState
+        from src.frame import Frame
+
+        @dataclass(frozen=True, slots=True)
+        class Config:
+            num_attention_heads: int = 2
+            num_key_value_heads: int = 2
+
+        cache = RuntimeRefreshValueCache(
+            Config(),
+            budget=2,
+            full_refresh_period=16,
+            mask_token_id=126336,
+        )
+        cache.state = CacheState.DECODE
+        cache.active_seq_mask = torch.tensor([True])
+        frame = Frame(
+            prompts=torch.tensor([[1, 2]]),
+            generated_tokens=torch.tensor([[10, 11, 126336, 13, 14]]),
+            confidence=torch.tensor([[0.9, 0.2, -torch.inf, 0.1, 0.8]]),
+            steps=torch.tensor([[0, 1, -1, 3, 4]]),
+        )
+        block_mask = torch.tensor([[False, False, True, False, False]])
+
+        # When: a runtime refresh decision is made before model forward.
+        cache.on_step_start(block_mask, frame)
+        selected = cache.selected_response_offsets
+
+        # Then: the active query is forced fresh and budgeted context positions are added.
+        self.assertIsNotNone(selected)
+        assert selected is not None
+        self.assertIn(2, selected[0].tolist())
+        self.assertEqual(selected.size(1), 3)
 
 
 if __name__ == "__main__":

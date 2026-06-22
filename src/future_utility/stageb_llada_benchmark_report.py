@@ -44,7 +44,7 @@ def scheduler_rows(config: StageBLLaDABenchmarkConfig) -> list[dict[str, JsonVal
         out = config.out.parent / f"{policy}-scheduler.json"
         report = run_refresh_scheduler_from_path(
             config.trace,
-            StageBRefreshSchedulerConfig(policy=policy, budget=config.budget, period=config.period),
+            StageBRefreshSchedulerConfig(policy=_scheduler_policy(policy), budget=config.budget, period=config.period),
             out,
         )
         metrics = report.policy_metrics
@@ -87,3 +87,11 @@ def _summary_row(policy: str, results: Sequence[StageBLLaDASampleResult]) -> dic
         "tokens_per_second": sum(item.tokens_per_second for item in selected) / len(selected),
         "mean_cuda_peak_memory_bytes": sum(item.cuda_peak_memory_bytes for item in selected) / len(selected),
     }
+
+
+def _scheduler_policy(policy: str) -> str:
+    match policy:
+        case "refresh-value-online":
+            return "online-proxy"
+        case _:
+            return policy

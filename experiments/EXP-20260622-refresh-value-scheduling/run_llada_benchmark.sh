@@ -12,8 +12,10 @@ ATTENTION_IMPL="sdpa"
 LIMIT=1
 MAX_NEW_TOKENS=128
 BLOCK_LENGTH=32
-POLICIES="origin dllm-cache-local d2cache-local"
+POLICIES="origin dllm-cache-local refresh-value-online d2cache-local"
 TRACE=""
+BUDGET=4
+PERIOD=16
 PYTHON_BIN="${DLLM_PYTHON:-/opt/conda/envs/dllm/bin/python}"
 
 usage() {
@@ -31,8 +33,10 @@ Options:
   --limit N              Sample count. Default: 1
   --max-new-tokens N     Generated token budget. Default: 128
   --block-length N       Block length. Default: 32
-  --policies LIST        Quoted policy list. Default: origin dllm-cache-local d2cache-local
+  --policies LIST        Quoted policy list. Default: origin dllm-cache-local refresh-value-online d2cache-local
   --trace PATH           Optional Stage-B trace for scheduler-only policy stats.
+  --budget N             Candidate refresh budget. Default: 4
+  --period N             Full refresh period. Default: 16
 EOF
 }
 
@@ -86,6 +90,14 @@ while [ "$#" -gt 0 ]; do
       TRACE="${2:?missing value for --trace}"
       shift 2
       ;;
+    --budget)
+      BUDGET="${2:?missing value for --budget}"
+      shift 2
+      ;;
+    --period)
+      PERIOD="${2:?missing value for --period}"
+      shift 2
+      ;;
     --help|-h)
       usage
       exit 0
@@ -115,8 +127,8 @@ if [ "$DRY_RUN" -eq 0 ]; then
 fi
 
 if [ "$DRY_RUN" -eq 1 ]; then
-  printf '+ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src %s -m future_utility.stageb_cli benchmark-llada --dataset %s --out %s --model-path %s --model-name %s --device %s --dtype %s --attention-impl %s --limit %s --max-new-tokens %s --block-length %s --policies %s' \
-    "$PYTHON_BIN" "$DATASET" "$OUT_ROOT/llada_benchmark.json" "$MODEL_CACHE" "$MODEL_NAME" "$DEVICE" "$DTYPE" "$ATTENTION_IMPL" "$LIMIT" "$MAX_NEW_TOKENS" "$BLOCK_LENGTH" "$POLICIES"
+  printf '+ env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src %s -m future_utility.stageb_cli benchmark-llada --dataset %s --out %s --model-path %s --model-name %s --device %s --dtype %s --attention-impl %s --limit %s --max-new-tokens %s --block-length %s --policies %s --budget %s --period %s' \
+    "$PYTHON_BIN" "$DATASET" "$OUT_ROOT/llada_benchmark.json" "$MODEL_CACHE" "$MODEL_NAME" "$DEVICE" "$DTYPE" "$ATTENTION_IMPL" "$LIMIT" "$MAX_NEW_TOKENS" "$BLOCK_LENGTH" "$POLICIES" "$BUDGET" "$PERIOD"
   if [ -n "$TRACE" ]; then
     printf ' --trace %s' "$TRACE"
   fi
@@ -133,6 +145,8 @@ else
     --limit "$LIMIT" \
     --max-new-tokens "$MAX_NEW_TOKENS" \
     --block-length "$BLOCK_LENGTH" \
+    --budget "$BUDGET" \
+    --period "$PERIOD" \
     --policies $POLICIES
   if [ -n "$TRACE" ]; then
     set -- "$@" --trace "$TRACE"
