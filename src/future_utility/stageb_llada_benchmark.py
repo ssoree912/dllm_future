@@ -7,6 +7,7 @@ from typing import assert_never
 
 import torch
 
+from src.frame import FrameDelta
 from src.generation import decode_final_frame, generate
 
 from .dataset_sampling import SampledJsonlRow, read_jsonl_rows
@@ -136,16 +137,19 @@ def _run_one_sample(
             ignore_unknown_args="ignore",
         )
     latency = perf_counter() - start
+    final_frame = decode_record[-1].as_batch()
     prediction = decode_final_frame(
         tokenizer,
-        decode_record[-1][0],
+        final_frame[0],
         stop_words=list(STOP_WORDS),
         skip_special_tokens=True,
     )
     if not isinstance(prediction, str):
         raise RecordSchemaError("prediction", "str", type(prediction).__name__)
     score = score_prediction(prediction=prediction, target=target)
-    generated_tokens = int(decode_record[-1].as_batch().generated_tokens.numel())
+    generated_tokens = int(final_frame.generated_tokens.numel())
+    decoding_steps = _decoding_steps(final_frame.steps)
+    transferred_tokens = _transferred_token_count(decode_record.deltas)
     return StageBLLaDASampleResult(
         sample_id=_sample_id(sample),
         policy=policy,
@@ -158,6 +162,9 @@ def _run_one_sample(
         tokens_per_second=generated_tokens / max(latency, 1e-9),
         cuda_peak_memory_bytes=_cuda_peak(model.device),
         execution_status="real_generate",
+        input_tokens=len(prompt_ids),
+        decoding_steps=decoding_steps,
+        transferred_tokens=transferred_tokens,
     )
 
 
@@ -214,6 +221,23 @@ def _cuda_peak(device: torch.device) -> int:
     if device.type != "cuda":
         return 0
     return int(torch.cuda.max_memory_allocated(device))
+
+
+def _decoding_steps(steps: torch.Tensor) -> int:
+    if steps.numel() == 0:
+        return 0
+    return max(int(steps.max().detach().cpu().item()) + 1, 0)
+
+
+def _transferred_token_count(deltas: Sequence[FrameDelta]) -> int:
+    total = 0
+    for delta in deltas:
+        transfer_index = delta.transfer_index
+        if isinstance(transfer_index, tuple):
+            total += sum(int(index.numel()) for index in transfer_index)
+        else:
+            total += int(transfer_index.numel())
+    return total
 
 
 def _sample_id(sample: SampledJsonlRow) -> str:

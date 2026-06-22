@@ -80,21 +80,66 @@ def _summary_row(policy: str, results: Sequence[StageBLLaDASampleResult]) -> dic
         return {
             "policy": policy,
             "execution_status": "scheduler_only" if policy == "d2cache-local" else "not_run",
+            "accuracy": 0.0,
+            "exact_match": 0.0,
             "strict_exact_match": 0.0,
             "flexible_exact_match": 0.0,
             "mean_latency_seconds": 0.0,
+            "latency": 0.0,
+            "total_time": 0.0,
             "tokens_per_second": 0.0,
+            "throughput": 0.0,
+            "tps": 0.0,
+            "tokens_per_step": 0.0,
+            "full_throughput": 0.0,
+            "full_tps": 0.0,
+            "full_tokens_per_step": 0.0,
+            "input_length": 0.0,
             "mean_cuda_peak_memory_bytes": 0.0,
+            "peak_memory_allocated_GB": 0.0,
         }
+    latency = sum(item.latency_seconds for item in selected) / len(selected)
+    strict_exact_match = sum(item.strict_exact_match for item in selected) / len(selected)
+    flexible_exact_match = sum(item.flexible_exact_match for item in selected) / len(selected)
+    throughput = sum(item.tokens_per_second for item in selected) / len(selected)
+    tps = sum(_tokens_per_step(item) for item in selected) / len(selected)
+    full_throughput = sum(_full_throughput(item) for item in selected) / len(selected)
+    full_tps = sum(_full_tokens_per_step(item) for item in selected) / len(selected)
+    mean_memory_bytes = sum(item.cuda_peak_memory_bytes for item in selected) / len(selected)
     return {
         "policy": policy,
         "execution_status": "real_generate",
-        "strict_exact_match": sum(item.strict_exact_match for item in selected) / len(selected),
-        "flexible_exact_match": sum(item.flexible_exact_match for item in selected) / len(selected),
-        "mean_latency_seconds": sum(item.latency_seconds for item in selected) / len(selected),
-        "tokens_per_second": sum(item.tokens_per_second for item in selected) / len(selected),
-        "mean_cuda_peak_memory_bytes": sum(item.cuda_peak_memory_bytes for item in selected) / len(selected),
+        "accuracy": flexible_exact_match,
+        "exact_match": flexible_exact_match,
+        "strict_exact_match": strict_exact_match,
+        "flexible_exact_match": flexible_exact_match,
+        "mean_latency_seconds": latency,
+        "latency": latency,
+        "total_time": sum(item.latency_seconds for item in selected),
+        "tokens_per_second": throughput,
+        "throughput": throughput,
+        "tps": tps,
+        "tokens_per_step": tps,
+        "full_throughput": full_throughput,
+        "full_tps": full_tps,
+        "full_tokens_per_step": full_tps,
+        "input_length": sum(item.input_tokens for item in selected) / len(selected),
+        "mean_cuda_peak_memory_bytes": mean_memory_bytes,
+        "peak_memory_allocated_GB": mean_memory_bytes / (1024.0**3),
     }
+
+
+def _tokens_per_step(item: StageBLLaDASampleResult) -> float:
+    return item.generated_tokens / max(item.decoding_steps, 1)
+
+
+def _full_throughput(item: StageBLLaDASampleResult) -> float:
+    return item.transferred_tokens / max(item.latency_seconds, 1e-9)
+
+
+def _full_tokens_per_step(item: StageBLLaDASampleResult) -> float:
+    delta_steps = item.decoding_steps if item.decoding_steps > 0 else item.generated_tokens
+    return item.transferred_tokens / max(delta_steps, 1)
 
 
 def _scheduler_policy(policy: str) -> str:

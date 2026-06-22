@@ -42,6 +42,9 @@ class StageBLLaDASampleResult:
     tokens_per_second: float
     cuda_peak_memory_bytes: int
     execution_status: str
+    input_tokens: int = 0
+    decoding_steps: int = 0
+    transferred_tokens: int = 0
 
     def to_jsonable(self) -> dict[str, JsonValue]:
         return {
@@ -56,4 +59,7 @@ class StageBLLaDASampleResult:
             "tokens_per_second": self.tokens_per_second,
             "cuda_peak_memory_bytes": self.cuda_peak_memory_bytes,
             "execution_status": self.execution_status,
+            "input_tokens": self.input_tokens,
+            "decoding_steps": self.decoding_steps,
+            "transferred_tokens": self.transferred_tokens,
         }

@@ -92,15 +92,30 @@ class StageBLLaDABenchmarkTests(unittest.TestCase):
             tokens_per_second=8.0,
             cuda_peak_memory_bytes=1024,
             execution_status="real_generate",
+            input_tokens=12,
+            decoding_steps=8,
+            transferred_tokens=16,
         )
 
         # When: the report is built.
         report = build_stageb_llada_report(config=config, samples=(), results=(result,))
 
-        # Then: d2Cache is not misreported as a real LLaDA run and eviction stays off.
+        # Then: d2Cache-style performance columns are present without enabling eviction.
         rows = {str(row["policy"]): row for row in report["policies"]}
         self.assertEqual(rows["origin"]["execution_status"], "real_generate")
+        self.assertEqual(rows["origin"]["accuracy"], 1.0)
+        self.assertEqual(rows["origin"]["exact_match"], 1.0)
+        self.assertEqual(rows["origin"]["throughput"], 8.0)
+        self.assertEqual(rows["origin"]["tps"], 2.0)
+        self.assertEqual(rows["origin"]["full_throughput"], 8.0)
+        self.assertEqual(rows["origin"]["full_tps"], 2.0)
+        self.assertEqual(rows["origin"]["latency"], 2.0)
+        self.assertEqual(rows["origin"]["total_time"], 2.0)
+        self.assertEqual(rows["origin"]["input_length"], 12.0)
+        self.assertAlmostEqual(float(rows["origin"]["peak_memory_allocated_GB"]), 1024 / (1024.0**3))
         self.assertEqual(rows["d2cache-local"]["execution_status"], "scheduler_only")
+        self.assertEqual(rows["d2cache-local"]["throughput"], 0.0)
+        self.assertEqual(rows["d2cache-local"]["tps"], 0.0)
         self.assertEqual(report["eviction_enabled"], False)
 
     def test_policy_parser_rejects_unknown_policy(self) -> None:

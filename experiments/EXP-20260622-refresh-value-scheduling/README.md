@@ -93,7 +93,12 @@ sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
 ```
 
 The output file is `llada_benchmark.json`. It reports per-policy exact match,
-latency, token throughput, CUDA peak memory, and per-sample predictions. The
+latency, token throughput, CUDA peak memory, and per-sample predictions. Each
+real-generate policy row also exposes the d2Cache-style metric names
+`accuracy`, `throughput`, `tps`, `full_throughput`, `full_tps`, `latency`,
+`total_time`, `input_length`, and `peak_memory_allocated_GB`, so origin,
+dLLM-Cache-local, and refresh-value-online can be compared with the same table
+schema used by d2Cache's `eval.py`. The
 `origin`, `dllm-cache-local`, and `refresh-value-online` policies execute real
 LLaDA generation through this repository. `refresh-value-online` is the Stage-B
 online proxy runtime cache: active query positions are always refreshed, then a
