@@ -31,22 +31,26 @@ IMPLEMENTED_REAL_POLICIES: frozenset[StageBLLaDAPolicy] = frozenset(
 
 def benchmark_stageb_llada(config: StageBLLaDABenchmarkConfig) -> dict[str, BenchmarkJsonValue]:
     _validate_config(config)
-    doctor = inspect_llada_environment(LLaDADoctorConfig(model_cache=config.model_path))
-    if doctor.status != "ready":
-        payload: dict[str, BenchmarkJsonValue] = {
-            "stage": "B",
-            "status": "blocked_by_doctor",
-            "doctor_status": doctor.status,
-        }
-        write_stageb_llada_report(config.out, payload)
-        return payload
+    has_real_policy = _has_real_policy(config.policies)
+    if has_real_policy:
+        doctor = inspect_llada_environment(LLaDADoctorConfig(model_cache=config.model_path))
+        if doctor.status != "ready":
+            payload: dict[str, BenchmarkJsonValue] = {
+                "stage": "B",
+                "status": "blocked_by_doctor",
+                "doctor_status": doctor.status,
+            }
+            write_stageb_llada_report(config.out, payload)
+            return payload
 
     samples = tuple(read_jsonl_rows(config.dataset_path))[: config.limit]
-    model_args = _model_args(config)
-    model, tokenizer = _load_llada_runtime(model_args)
     results: list[StageBLLaDASampleResult] = []
-    for policy in config.policies:
-        if policy in IMPLEMENTED_REAL_POLICIES:
+    if has_real_policy:
+        model_args = _model_args(config)
+        model, tokenizer = _load_llada_runtime(model_args)
+        for policy in config.policies:
+            if policy not in IMPLEMENTED_REAL_POLICIES:
+                continue
             for sample in samples:
                 results.append(
                     _run_one_sample(
@@ -61,6 +65,10 @@ def benchmark_stageb_llada(config: StageBLLaDABenchmarkConfig) -> dict[str, Benc
     report = build_stageb_llada_report(config=config, samples=samples, results=tuple(results))
     write_stageb_llada_report(config.out, report)
     return report
+
+
+def _has_real_policy(policies: Sequence[StageBLLaDAPolicy]) -> bool:
+    return any(policy in IMPLEMENTED_REAL_POLICIES for policy in policies)
 
 
 def parse_stageb_llada_policies(raw_policies: Sequence[str]) -> tuple[StageBLLaDAPolicy, ...]:

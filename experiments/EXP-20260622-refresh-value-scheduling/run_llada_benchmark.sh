@@ -14,6 +14,7 @@ MAX_NEW_TOKENS=128
 BLOCK_LENGTH=32
 POLICIES="origin dllm-cache-local refresh-value-online d2cache-local"
 TRACE=""
+D2CACHE_RESULTS=""
 BUDGET=4
 PERIOD=16
 PYTHON_BIN="${DLLM_PYTHON:-/opt/conda/envs/dllm/bin/python}"
@@ -35,6 +36,7 @@ Options:
   --block-length N       Block length. Default: 32
   --policies LIST        Quoted policy list. Default: origin dllm-cache-local refresh-value-online d2cache-local
   --trace PATH           Optional Stage-B trace for scheduler-only policy stats.
+  --d2cache-results PATH Optional official d2Cache eval.py results.json.
   --budget N             Candidate refresh budget. Default: 4
   --period N             Full refresh period. Default: 16
 EOF
@@ -90,6 +92,10 @@ while [ "$#" -gt 0 ]; do
       TRACE="${2:?missing value for --trace}"
       shift 2
       ;;
+    --d2cache-results)
+      D2CACHE_RESULTS="${2:?missing value for --d2cache-results}"
+      shift 2
+      ;;
     --budget)
       BUDGET="${2:?missing value for --budget}"
       shift 2
@@ -132,6 +138,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
   if [ -n "$TRACE" ]; then
     printf ' --trace %s' "$TRACE"
   fi
+  if [ -n "$D2CACHE_RESULTS" ]; then
+    printf ' --d2cache-results %s' "$D2CACHE_RESULTS"
+  fi
   printf '\n'
 else
   set -- env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$PYTHON_BIN" -m future_utility.stageb_cli benchmark-llada \
@@ -150,6 +159,9 @@ else
     --policies $POLICIES
   if [ -n "$TRACE" ]; then
     set -- "$@" --trace "$TRACE"
+  fi
+  if [ -n "$D2CACHE_RESULTS" ]; then
+    set -- "$@" --d2cache-results "$D2CACHE_RESULTS"
   fi
   "$@"
 fi

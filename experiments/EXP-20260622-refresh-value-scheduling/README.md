@@ -88,6 +88,7 @@ sh experiments/EXP-20260622-refresh-value-scheduling/run_llada_benchmark.sh \
   --out-root experiments/EXP-20260622-refresh-value-scheduling/runs/llada-benchmark-$(date -u +%Y%m%dT%H%M%SZ) \
   --limit 10 \
   --policies "origin dllm-cache-local refresh-value-online d2cache-local" \
+  --d2cache-results /workspace/dllm/d2Cache/outputs/path/to/results.json \
   --trace experiments/EXP-20260622-refresh-value-scheduling/runs/pilot-300/trace
 ```
 
@@ -101,6 +102,13 @@ positions between full refreshes. `d2cache-local` is reported as
 `scheduler_only` because this repository does not contain a real d2Cache
 forward executor. The benchmark sets `eviction_enabled` to `false`; this
 Stage-B work is refresh scheduling, not KV eviction.
+
+Official d2Cache runs write `results.json` from `/workspace/dllm/d2Cache/eval.py`.
+When `--d2cache-results` is provided, this benchmark adds the d2Cache row under
+`external_baseline_metrics`. The normalized fields come from d2Cache's own
+output: task accuracy (`exact_match`, `acc`, `math_verify`, or `pass@1`),
+`throughput`, `tps`, `full_throughput`, `full_tps`, `latency`, `total_time`,
+`input_length`, and `peak_memory_allocated_GB`.
 
 ## E1-E5 Pilot
 

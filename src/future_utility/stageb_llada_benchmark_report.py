@@ -7,6 +7,7 @@ from typing import TypeAlias
 
 from .dataset_sampling import SampledJsonlRow
 from .records import JsonValue
+from .stageb_d2cache_metrics import load_d2cache_metric_row
 from .stageb_llada_benchmark_types import StageBLLaDABenchmarkConfig, StageBLLaDASampleResult
 from .stageb_refresh_scheduler import StageBRefreshSchedulerConfig, run_refresh_scheduler_from_path
 
@@ -30,6 +31,7 @@ def build_stageb_llada_report(
         "policies": [_summary_row(policy, results) for policy in config.policies],
         "sample_predictions": [item.to_jsonable() for item in results],
         "scheduler_only_policies": scheduler_rows(config),
+        "external_baseline_metrics": external_rows(config),
         "eviction_enabled": False,
     }
 
@@ -64,6 +66,12 @@ def scheduler_rows(config: StageBLLaDABenchmarkConfig) -> list[dict[str, JsonVal
 def write_stageb_llada_report(path: Path, payload: dict[str, BenchmarkJsonValue]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False, sort_keys=True), encoding="utf-8")
+
+
+def external_rows(config: StageBLLaDABenchmarkConfig) -> list[dict[str, JsonValue]]:
+    if config.d2cache_results is None:
+        return []
+    return [load_d2cache_metric_row(config.d2cache_results)]
 
 
 def _summary_row(policy: str, results: Sequence[StageBLLaDASampleResult]) -> dict[str, JsonValue]:

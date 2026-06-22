@@ -152,6 +152,7 @@ def _parser() -> argparse.ArgumentParser:
     benchmark_llada.add_argument("--block-length", type=int, default=32)
     benchmark_llada.add_argument("--policies", nargs="+", default=["origin", "dllm-cache-local", "refresh-value-online", "d2cache-local"])
     benchmark_llada.add_argument("--trace")
+    benchmark_llada.add_argument("--d2cache-results")
     benchmark_llada.add_argument("--budget", type=int, default=4)
     benchmark_llada.add_argument("--period", type=int, default=16)
     return parser
@@ -263,6 +264,7 @@ def _benchmark_llada(args: argparse.Namespace) -> dict[str, BenchmarkJsonValue]:
             max_new_tokens=int(args.max_new_tokens),
             block_length=int(args.block_length),
             trace=Path(args.trace) if args.trace is not None else None,
+            d2cache_results=Path(args.d2cache_results) if args.d2cache_results is not None else None,
             budget=int(args.budget),
             period=int(args.period),
         )

@@ -24,6 +24,7 @@ class StageBLLaDABenchmarkConfig:
     max_new_tokens: int
     block_length: int
     trace: Path | None = None
+    d2cache_results: Path | None = None
     budget: int = 4
     period: int = 16
 
