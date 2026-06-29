@@ -5,14 +5,12 @@ import json
 from pathlib import Path
 from typing import TypeAlias, assert_never
 
+import torch
+
+from .llada_env import LLaDADoctorConfig, inspect_llada_environment
 from .records import RecordSchemaError
 from .stageb_refresh_eval_types import EvalJsonValue
 from .stageb_gradient_teacher import gradient_label_summary, label_gradient_trace
-from .stageb_llada_benchmark import (
-    benchmark_stageb_llada,
-    parse_stageb_llada_policies,
-)
-from .stageb_llada_benchmark_types import BenchmarkJsonValue, StageBLLaDABenchmarkConfig
 from .stageb_refresh_eval import write_stageb_refresh_eval_report
 from .stageb_refresh_proxy import write_proxy_refresh_labels
 from .stageb_refresh_records import load_stageb_refresh_artifact
@@ -26,6 +24,7 @@ from .stageb_refresh_teachers import write_finite_refresh_labels
 from .stageb_refresh_trace import (
     JsonSummaryValue,
     StageBTraceConfig,
+    collect_stageb_llada_refresh_trace,
     collect_stageb_refresh_trace,
     inspect_stageb_refresh_trace,
 )
@@ -50,8 +49,7 @@ def main() -> int:
     try:
         match args.command:
             case "collect-trace":
-                print(json.dumps(_collect_trace(args), sort_keys=True))
-                return 0
+                return _collect_trace(parser, args)
             case "inspect-trace":
                 print(json.dumps(_inspect_trace(args), sort_keys=True))
                 return 0
@@ -80,9 +78,6 @@ def main() -> int:
                 payload = _run_baseline(args)
                 print(json.dumps(payload, sort_keys=True))
                 return 0 if payload["status"] == "baseline_ready" else 3
-            case "benchmark-llada":
-                print(json.dumps(_benchmark_llada(args), sort_keys=True))
-                return 0
             case unreachable:
                 assert_never(unreachable)
     except RecordSchemaError as exc:
@@ -96,14 +91,20 @@ def _parser() -> argparse.ArgumentParser:
     inspect_record = subparsers.add_parser("inspect-record")
     inspect_record.add_argument("path")
     collect_trace = subparsers.add_parser("collect-trace")
-    collect_trace.add_argument("--backend", choices=("synthetic",), required=True)
+    collect_trace.add_argument("--backend", choices=("synthetic", "llada"), required=True)
     collect_trace.add_argument("--dataset", required=True)
     collect_trace.add_argument("--limit", type=int, required=True)
     collect_trace.add_argument("--max-new-tokens", type=int, required=True)
     collect_trace.add_argument("--block-length", type=int, required=True)
     collect_trace.add_argument("--policies", nargs="+", required=True)
     collect_trace.add_argument("--out", required=True)
+    collect_trace.add_argument("--seed", type=int, default=0)
     collect_trace.add_argument("--num-layers", type=int, default=2)
+    collect_trace.add_argument("--model-path", default="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base")
+    collect_trace.add_argument("--model-name", default="LLaDA-8B-Base")
+    collect_trace.add_argument("--device", default="cuda:0")
+    collect_trace.add_argument("--dtype", default="bfloat16")
+    collect_trace.add_argument("--attention-impl", default="eager")
     inspect_trace = subparsers.add_parser("inspect-trace")
     inspect_trace.add_argument("paths", nargs="+")
     label_finite = subparsers.add_parser("label-finite")
@@ -119,7 +120,9 @@ def _parser() -> argparse.ArgumentParser:
     train_student.add_argument("--labels", required=True)
     train_student.add_argument("--features-source", choices=("synthetic-smoke",), required=True)
     train_student.add_argument("--out", required=True)
-    train_student.add_argument("--steps", type=int, default=80)
+    train_student.add_argument("--epochs", type=int)
+    train_student.add_argument("--steps", type=int)
+    train_student.add_argument("--batch-size", type=int, default=1)
     train_student.add_argument("--device", default="cpu")
     train_student.add_argument("--seed", type=int, default=0)
     run_scheduler = subparsers.add_parser("run-scheduler")
@@ -130,6 +133,10 @@ def _parser() -> argparse.ArgumentParser:
     run_scheduler.add_argument("--threshold", type=float, default=0.0)
     run_scheduler.add_argument("--out", required=True)
     run_scheduler.add_argument("--seed", type=int, default=0)
+    run_scheduler.add_argument("--student-checkpoint")
+    run_scheduler.add_argument("--retention-checkpoint")
+    run_scheduler.add_argument("--retention-ratio", type=float)
+    run_scheduler.add_argument("--retention-count", type=int)
     eval_refresh = subparsers.add_parser("eval-refresh")
     eval_refresh.add_argument("--trace", required=True)
     eval_refresh.add_argument("--labels-root", required=True)
@@ -139,43 +146,64 @@ def _parser() -> argparse.ArgumentParser:
     run_baseline.add_argument("--baseline", required=True)
     run_baseline.add_argument("--repo", required=True)
     run_baseline.add_argument("--out", required=True)
-    benchmark_llada = subparsers.add_parser("benchmark-llada")
-    benchmark_llada.add_argument("--dataset", required=True)
-    benchmark_llada.add_argument("--out", required=True)
-    benchmark_llada.add_argument("--model-path", default="../.hf_cache/hub/models--GSAI-ML--LLaDA-8B-Base")
-    benchmark_llada.add_argument("--model-name", default="LLaDA-8B-Base")
-    benchmark_llada.add_argument("--device", default="cuda:0")
-    benchmark_llada.add_argument("--dtype", default="bfloat16")
-    benchmark_llada.add_argument("--attention-impl", default="sdpa")
-    benchmark_llada.add_argument("--limit", type=int, default=10)
-    benchmark_llada.add_argument("--max-new-tokens", type=int, default=128)
-    benchmark_llada.add_argument("--block-length", type=int, default=32)
-    benchmark_llada.add_argument("--policies", nargs="+", default=["origin", "dllm-cache-local", "refresh-value-online", "d2cache-local"])
-    benchmark_llada.add_argument("--trace")
-    benchmark_llada.add_argument("--d2cache-results")
-    benchmark_llada.add_argument("--budget", type=int, default=4)
-    benchmark_llada.add_argument("--period", type=int, default=16)
     return parser
 
 
-def _collect_trace(args: argparse.Namespace) -> dict[str, int | str | list[str]]:
-    paths = collect_stageb_refresh_trace(
-        StageBTraceConfig(
-            dataset_path=Path(args.dataset),
-            out_dir=Path(args.out),
-            limit=int(args.limit),
-            max_new_tokens=int(args.max_new_tokens),
-            block_length=int(args.block_length),
-            policies=tuple(str(policy) for policy in args.policies),
-            num_layers=int(args.num_layers),
+def _collect_trace(parser: argparse.ArgumentParser, args: argparse.Namespace) -> int:
+    match args.backend:
+        case "synthetic":
+            paths = collect_stageb_refresh_trace(
+                StageBTraceConfig(
+                    dataset_path=Path(args.dataset),
+                    out_dir=Path(args.out),
+                    limit=int(args.limit),
+                    max_new_tokens=int(args.max_new_tokens),
+                    block_length=int(args.block_length),
+                    policies=tuple(str(policy) for policy in args.policies),
+                    seed=int(args.seed),
+                    num_layers=int(args.num_layers),
+                )
+            )
+        case "llada":
+            report = inspect_llada_environment(LLaDADoctorConfig(model_cache=Path(args.model_path)))
+            if report.status != "ready":
+                payload = report.to_jsonable()
+                payload.update({"error": "llada backend blocked"})
+                print(json.dumps(payload, sort_keys=True))
+                return 77
+            try:
+                paths = collect_stageb_llada_refresh_trace(args)
+            except torch.cuda.OutOfMemoryError as exc:
+                _print_llada_blocked(report.to_jsonable(), "cuda out of memory", str(exc))
+                return 77
+            except (OSError, RuntimeError, ValueError) as exc:
+                _print_llada_blocked(report.to_jsonable(), type(exc).__name__, str(exc))
+                return 77
+        case unreachable:
+            parser.error(f"unsupported backend: {unreachable}")
+            return 2
+    print(
+        json.dumps(
+            {
+                "stage": "B",
+                "backend": str(args.backend),
+                "records_written": len(paths),
+                "paths": [str(path) for path in paths],
+            },
+            sort_keys=True,
         )
     )
-    return {
-        "stage": "B",
-        "backend": str(args.backend),
-        "records_written": len(paths),
-        "paths": [str(path) for path in paths],
-    }
+    return 0
+
+
+def _print_llada_blocked(
+    base_payload: dict[str, bool | int | str | list[str]],
+    reason: str,
+    detail: str,
+) -> None:
+    payload = dict(base_payload)
+    payload.update({"error": "llada backend blocked", "reason": reason, "detail": detail})
+    print(json.dumps(payload, sort_keys=True))
 
 
 def _inspect_trace(args: argparse.Namespace) -> InspectTraceSummary:
@@ -210,7 +238,9 @@ def _train_student(args: argparse.Namespace) -> dict[str, bool | float | int | s
     return train_stageb_refresh_student(
         Path(args.labels),
         Path(args.out),
-        steps=int(args.steps),
+        steps=args.steps,
+        epochs=args.epochs,
+        batch_size=int(args.batch_size),
         device=str(args.device),
         features_source=str(args.features_source),
         seed=int(args.seed),
@@ -226,6 +256,10 @@ def _run_scheduler(args: argparse.Namespace) -> dict[str, RunSchedulerSummaryVal
             threshold=float(args.threshold),
             period=int(args.period),
             seed=int(args.seed),
+            student_checkpoint=args.student_checkpoint,
+            retention_checkpoint=args.retention_checkpoint,
+            retention_ratio=args.retention_ratio,
+            retention_keep_count=args.retention_count,
         ),
         Path(args.out),
     )
@@ -247,28 +281,6 @@ def _run_baseline(args: argparse.Namespace) -> dict[str, bool | float | int | st
         Path(args.repo),
         Path(args.out),
     ).to_jsonable()
-
-
-def _benchmark_llada(args: argparse.Namespace) -> dict[str, BenchmarkJsonValue]:
-    return benchmark_stageb_llada(
-        StageBLLaDABenchmarkConfig(
-            dataset_path=Path(args.dataset),
-            out=Path(args.out),
-            model_path=Path(args.model_path),
-            model_name=str(args.model_name),
-            policies=parse_stageb_llada_policies(tuple(str(policy) for policy in args.policies)),
-            device=str(args.device),
-            dtype=str(args.dtype),
-            attention_impl=str(args.attention_impl),
-            limit=int(args.limit),
-            max_new_tokens=int(args.max_new_tokens),
-            block_length=int(args.block_length),
-            trace=Path(args.trace) if args.trace is not None else None,
-            d2cache_results=Path(args.d2cache_results) if args.d2cache_results is not None else None,
-            budget=int(args.budget),
-            period=int(args.period),
-        )
-    )
 
 
 if __name__ == "__main__":

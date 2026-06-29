@@ -6,6 +6,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import torch
 
@@ -224,6 +225,70 @@ class StageBRefreshTraceTests(unittest.TestCase):
         self.assertEqual(payload["policies"], ["dense", "periodic", "random"])
         self.assertGreater(payload["decision_count"], 0)
         self.assertFalse(payload["uses_gold_teacher_input"])
+
+    def test_cli_collects_llada_trace_records_when_backend_is_available(self) -> None:
+        # Given: a ready LLaDA backend exposed through the public Stage-B collect-trace CLI.
+        from future_utility import stageb_cli, stageb_refresh_trace
+        from future_utility.stageb_refresh_records import load_stageb_refresh_artifact
+        from tests.future_utility.stagea_cli_llada_fakes import (
+            _FakeLLaDAModel,
+            _FakeTokenizer,
+            _ready_llada_report,
+            fake_generate_with_attention,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            dataset = _dataset(Path(tmp_dir))
+            out_dir = Path(tmp_dir) / "llada-trace"
+            args = (
+                "collect-trace",
+                "--backend",
+                "llada",
+                "--model-path",
+                str(Path(tmp_dir) / "ready-model"),
+                "--model-name",
+                "LLaDA-8B-Base",
+                "--device",
+                "cpu",
+                "--dtype",
+                "float32",
+                "--attention-impl",
+                "eager",
+                "--dataset",
+                str(dataset),
+                "--limit",
+                "1",
+                "--max-new-tokens",
+                "16",
+                "--block-length",
+                "8",
+                "--policies",
+                "dense",
+                "periodic",
+                "--num-layers",
+                "2",
+                "--out",
+                str(out_dir),
+            )
+
+            # When: Stage-B collection runs through the LLaDA backend path.
+            with (
+                patch.object(sys, "argv", ["future_utility.stageb_cli", *args]),
+                patch.object(stageb_cli, "inspect_llada_environment", return_value=_ready_llada_report()),
+                patch.object(stageb_refresh_trace, "_load_llada_runtime", return_value=(_FakeLLaDAModel(), _FakeTokenizer())),
+                patch.object(stageb_refresh_trace, "_generate_vanilla", side_effect=fake_generate_with_attention),
+            ):
+                returncode = stageb_cli.main()
+
+            paths = sorted(out_dir.glob("*.pt"))
+            record = load_stageb_refresh_artifact(paths[0])
+
+            # Then: real-backend wiring produces Stage-B refresh artifacts, not a backend-unavailable gate.
+            self.assertEqual(returncode, 0)
+            self.assertGreaterEqual(len(paths), 2)
+            self.assertEqual(record.model_name, "LLaDA-8B-Base")
+            self.assertEqual(record.cost_metadata["backend"], "llada")
+            self.assertIsNotNone(record.finite_replay_payload)
 
 
 def _dataset(root: Path) -> Path:

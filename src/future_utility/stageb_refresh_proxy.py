@@ -57,6 +57,24 @@ def build_online_refresh_proxy(trace: StageBRefreshDecisionArtifact) -> StageBOn
     )
 
 
+def _online_feature_means(online: StageBOnlineRefreshProxy) -> dict[str, JsonValue]:
+    return {
+        "online_changed_context_exposure_mean": float(online.changed_context_exposure.mean().item()),
+        "online_lagged_reader_sensitivity_mean": float(online.lagged_reader_sensitivity.mean().item()),
+        "online_product_mean": float(online.online_product.mean().item()),
+    }
+
+
+def online_proxy_feature_metadata(trace: StageBRefreshDecisionArtifact) -> dict[str, JsonValue]:
+    """The three online_* feature means the Stage-B student reads, computed from a trace artifact.
+
+    Injected into the base trace proxy_metadata so finite/gradient/proxy labels all carry the
+    real drift/sensitivity signal instead of the student silently falling back (see
+    stageb_refresh_student._candidate_features).
+    """
+    return _online_feature_means(build_online_refresh_proxy(trace))
+
+
 def build_offline_measured_proxy(
     trace: StageBRefreshDecisionArtifact,
     *,
@@ -246,18 +264,12 @@ def _proxy_metadata(
     online: StageBOnlineRefreshProxy,
 ) -> dict[str, JsonValue]:
     metadata = dict(trace.proxy_metadata)
+    metadata.update(_online_feature_means(online))
     metadata.update(
         {
             "online_deployability": online.deployability,
             "online_deployable": True,
             "online_feature_set": "changed_context_exposure+lagged_reader_sensitivity",
-            "online_changed_context_exposure_mean": float(
-                online.changed_context_exposure.mean().item()
-            ),
-            "online_lagged_reader_sensitivity_mean": float(
-                online.lagged_reader_sensitivity.mean().item()
-            ),
-            "online_product_mean": float(online.online_product.mean().item()),
             "offline_measured_deployability": "offline_measured",
             "offline_measured_available": False,
             "offline_measured_deployable": False,

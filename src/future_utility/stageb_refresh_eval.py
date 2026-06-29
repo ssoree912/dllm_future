@@ -111,7 +111,12 @@ def _load_matching_labels(
     paths: tuple[Path, ...],
     source_marker: str,
 ) -> tuple[StageBRefreshDecisionArtifact, ...]:
-    labels = tuple(load_stageb_refresh_artifact(path) for path in paths)
+    labels = []
+    for path in paths:
+        try:
+            labels.append(load_stageb_refresh_artifact(path))
+        except Exception:
+            pass
     return tuple(label for label in labels if source_marker in label.refresh_value_source)
 
 

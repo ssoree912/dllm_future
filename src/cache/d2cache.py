@@ -49,9 +49,12 @@ class d2Cache(dCache):
                 self.active_q_mask = self.top_up_mask(
                     self._full_q_mask[self.active_seq_mask]
                 )
-                ctx.input_embeds = x[self.active_q_mask].view(batch_size, -1, hidden_size)
+                active_x = x[self.active_seq_mask]
+                active_batch = active_x.size(0)
+                ctx.input_embeds = active_x[self.active_q_mask].view(active_batch, -1, hidden_size)
                 if position_ids is not None:
-                    ctx.position_ids = position_ids[self.active_q_mask].view(batch_size, -1)
+                    active_position_ids = position_ids[self.active_seq_mask]
+                    ctx.position_ids = active_position_ids[self.active_q_mask].view(active_batch, -1)
             ctx.attention_mask = AttentionContext.convert_attention_mask(
                 attention_mask,
                 dtype=x.dtype,
@@ -64,11 +67,19 @@ class d2Cache(dCache):
             if self.state is CacheState.DECODE:
                 if ctx.logits is None or self.active_q_mask is None:
                     raise RuntimeError("d2Cache decode logits or query mask is missing.")
-                ctx.logits = torch.zeros(
-                    (batch_size, seq_len, ctx.logits.size(-1)),
+                active_batch = int(self.active_seq_mask.sum().item())
+                active_logits = torch.zeros(
+                    (active_batch, seq_len, ctx.logits.size(-1)),
                     dtype=ctx.logits.dtype,
                     device=ctx.logits.device,
                 ).masked_scatter_(self.active_q_mask.unsqueeze(-1), ctx.logits)
+                full_logits = torch.zeros(
+                    (batch_size, seq_len, ctx.logits.size(-1)),
+                    dtype=ctx.logits.dtype,
+                    device=ctx.logits.device,
+                )
+                full_logits[self.active_seq_mask] = active_logits
+                ctx.logits = full_logits
 
     @contextmanager
     def attention(
@@ -159,7 +170,20 @@ class d2Cache(dCache):
         device = confidence.device
 
         if self._conf_cache is None:
-            self._conf_cache = confidence
+            self._conf_cache = torch.full(
+                (_batch_size, gen_len),
+                -torch.inf,
+                dtype=confidence.dtype,
+                device=device,
+            )
+        elif self._conf_cache.shape != (_batch_size, gen_len):
+            self._conf_cache = torch.full(
+                (_batch_size, gen_len),
+                -torch.inf,
+                dtype=confidence.dtype,
+                device=device,
+            )
+        self._conf_cache[self.active_seq_mask] = confidence
 
         remaining_mask = (
             new_frame.generated_tokens[self.active_seq_mask] == self._required_mask_token_id()
@@ -172,7 +196,10 @@ class d2Cache(dCache):
                 & frame.generated_tokens[self.active_seq_mask]
                 == self._required_mask_token_id()
             )
-            self._conf_cache[self.active_seq_mask][valid_mask] = confidence[valid_mask]
+            active_rows = torch.where(self.active_seq_mask)[0]
+            valid_rows, valid_cols = torch.where(valid_mask)
+            if valid_rows.numel() > 0:
+                self._conf_cache[active_rows[valid_rows], valid_cols] = confidence[valid_mask]
 
         block_size = active_block_mask.sum(dim=1, keepdim=True)
         meets_target = torch.cumsum(remaining_mask.int(), dim=1) >= self.current_k
@@ -211,19 +238,23 @@ class d2Cache(dCache):
         transfer_indices = (
             transfer_src_index if isinstance(transfer_src_index, tuple) else (transfer_src_index,)
         )
-        lengths = torch.tensor(
-            [index.numel() for index in transfer_indices],
-            device=device,
-        )
+        active_rows = torch.where(self.active_seq_mask)[0]
+        active_transfer_indices = tuple(transfer_indices[int(row)] for row in active_rows.tolist())
+        lengths = torch.tensor([index.numel() for index in active_transfer_indices], device=device)
         row_indices = torch.repeat_interleave(
-            torch.arange(len(transfer_indices), device=device),
+            torch.arange(len(active_transfer_indices), device=device),
             lengths,
         )
         if row_indices.numel() > 0:
-            response_mask[row_indices, torch.cat(transfer_indices)] = True
+            response_mask[row_indices, torch.cat(active_transfer_indices)] = True
 
         q_mask = F.pad(response_mask, (prompt_len, 0), value=False)
-        global_importance = self._attn_rollout.sum(dim=1)
+        global_importance_all = self._attn_rollout.sum(dim=1)
+        global_importance = (
+            global_importance_all[self.active_seq_mask]
+            if global_importance_all.size(0) == _batch_size
+            else global_importance_all
+        )
         q_mask |= nucleus_select(global_importance, self.rollout_p, mask=~q_mask)
 
         if self.model_config.model_type.lower() == "dream":
@@ -251,9 +282,22 @@ class d2Cache(dCache):
             )
 
         if self._full_q_mask is None:
-            self._full_q_mask = q_mask
-            self._global_importance = global_importance
-            self._density_score = scores
+            self._full_q_mask = torch.zeros(_batch_size, seq_len, dtype=torch.bool, device=device)
+            self._global_importance = torch.zeros(
+                _batch_size,
+                seq_len,
+                dtype=global_importance.dtype,
+                device=device,
+            )
+            self._density_score = torch.full(
+                (_batch_size, gen_len),
+                -torch.inf,
+                dtype=scores.dtype,
+                device=device,
+            )
+            self._full_q_mask[self.active_seq_mask] = q_mask
+            self._global_importance[self.active_seq_mask] = global_importance
+            self._density_score[self.active_seq_mask] = scores
         else:
             self._full_q_mask[self.active_seq_mask] = q_mask
             self._global_importance[self.active_seq_mask] = global_importance

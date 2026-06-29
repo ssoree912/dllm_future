@@ -1,0 +1,9 @@
+_target_: src.cache.TwoStudentCache
+retention_checkpoint: ${oc.env:RETENTION_STUDENT_CHECKPOINT}
+student_checkpoint: ${oc.env:REFRESH_VALUE_STUDENT_CHECKPOINT}
+future_utility_src: ${oc.env:FUTURE_UTILITY_SRC,/workspace/dllm/d_future/src}
+retention_ratio: 0.75
+budget: 4
+full_refresh_period: 16
+prompt_refresh_period: 50
+block_length: 32

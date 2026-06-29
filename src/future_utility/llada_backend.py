@@ -224,13 +224,23 @@ def _tokenize_sample(
     tokenizer: LLaDATokenizer,
     max_decode_tokens: int,
 ) -> tuple[list[int], list[int]]:
-    question = _string_field(sample, "question", fallback="")
+    question = _problem_text(sample)
     answer = _string_field(sample, "answer", fallback=_string_field(sample, "final_answer", fallback=""))
     prompt_ids = tokenizer.encode(f"Question: {question}\nAnswer:", add_special_tokens=True)
     answer_ids = tokenizer.encode(answer, add_special_tokens=False)[:max_decode_tokens]
     if not answer_ids:
         answer_ids = [tokenizer.eos_token_id or 0]
     return prompt_ids, answer_ids
+
+
+def _problem_text(sample: Mapping[str, JsonValue]) -> str:
+    question = _string_field(sample, "question", fallback="")
+    if question:
+        return question
+    problem = _string_field(sample, "problem", fallback="")
+    if problem:
+        return problem
+    return _string_field(sample, "prompt", fallback="")
 
 
 def _sample_id(sample: Mapping[str, JsonValue], index: int) -> str:

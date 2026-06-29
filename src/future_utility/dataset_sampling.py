@@ -39,7 +39,7 @@ class SampledJsonlRow:
 
 
 def derive_sampling_metadata(row: Mapping[str, JsonValue]) -> SamplingMetadata:
-    question = _string_field(row, "question")
+    question = _problem_text(row)
     answer = _string_field(row, "answer")
     reasoning_steps = answer.count("<<")
     question_words = len(question.split())
@@ -219,6 +219,16 @@ def _question_length_bucket(words: int) -> str:
 def _string_field(row: Mapping[str, JsonValue], key: str) -> str:
     value = row.get(key, "")
     return value if isinstance(value, str) else str(value)
+
+
+def _problem_text(row: Mapping[str, JsonValue]) -> str:
+    question = _string_field(row, "question")
+    if question:
+        return question
+    problem = _string_field(row, "problem")
+    if problem:
+        return problem
+    return _string_field(row, "prompt")
 
 
 def _json_value(value: JsonValue | None) -> JsonValue:

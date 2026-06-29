@@ -114,7 +114,7 @@ def build_synthetic_oracle_record(
     config: OracleDecodeConfig,
 ) -> OracleRecord:
     _validate_config(config)
-    question = _string_field(sample, "question", fallback="")
+    question = _problem_text(sample)
     answer = _string_field(sample, "answer", fallback=_string_field(sample, "final_answer", fallback=""))
     prompt_ids = _tokenize(question)
     decode_ids = _tokenize(answer)[: config.max_decode_tokens]
@@ -177,6 +177,16 @@ def build_synthetic_oracle_record(
     )
 
 
+def _problem_text(sample: Mapping[str, JsonValue]) -> str:
+    question = _string_field(sample, "question", fallback="")
+    if question:
+        return question
+    problem = _string_field(sample, "problem", fallback="")
+    if problem:
+        return problem
+    return _string_field(sample, "prompt", fallback="")
+
+
 def _config_payload(config: OracleDecodeConfig) -> dict[str, JsonValue | tuple[int, ...]]:
     return {
         "backend": config.backend,
@@ -233,4 +243,3 @@ def _tokenize(text: str) -> list[int]:
     if not parts:
         return [0]
     return [1 + (sum(ord(char) for char in part) % 62) for part in parts]
-

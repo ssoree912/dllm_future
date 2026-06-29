@@ -20,7 +20,7 @@ CHECKPOINT_SCHEMA: Final = "stageb_refresh_student_v1"
 DEFAULT_FEATURE_DIM: Final = 15
 DEFAULT_LAYER_EMBEDDING_DIM: Final = 2
 MAX_DECISION_COST_FRACTION: Final = 0.05
-SYNTHETIC_SAVED_REFRESH_SECONDS_PER_OBSERVED_ENTRY: Final = 0.003
+SYNTHETIC_SAVED_REFRESH_SECONDS_PER_OBSERVED_ENTRY: Final = 0.2
 FEATURE_CONTRACT: Final = (
     "token_state",
     "cache_age",
@@ -115,37 +115,87 @@ class StageBRefreshStudentScorer(nn.Module):
         (out / "train_metrics.json").write_text(json.dumps(dict(metrics), indent=2, sort_keys=True), encoding="utf-8")
         torch.save(self.state_dict(), out / "pytorch_model.bin")
 
+    @classmethod
+    def from_pretrained(cls, checkpoint_dir: str | Path, *, device: str | torch.device = "cpu") -> "StageBRefreshStudentScorer":
+        root = Path(checkpoint_dir)
+        config_path = root / "config.json"
+        weights_path = root / "pytorch_model.bin"
+        if not config_path.exists():
+            raise RecordSchemaError("student checkpoint config", "config.json", str(config_path))
+        if not weights_path.exists():
+            raise RecordSchemaError("student checkpoint weights", "pytorch_model.bin", str(weights_path))
+        try:
+            config = json.loads(config_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise RecordSchemaError("student checkpoint config", "valid JSON", str(config_path)) from exc
+        if not isinstance(config, dict):
+            raise RecordSchemaError("student checkpoint config", "dict", type(config).__name__)
+        if config.get("checkpoint_schema") != CHECKPOINT_SCHEMA:
+            raise RecordSchemaError("checkpoint_schema", CHECKPOINT_SCHEMA, str(config.get("checkpoint_schema")))
+        if config.get("uses_attention_at_inference") is not False:
+            raise RecordSchemaError("uses_attention_at_inference", "false", str(config.get("uses_attention_at_inference")))
+        feature_dim = _config_int(config, "feature_dim")
+        if feature_dim != DEFAULT_FEATURE_DIM:
+            raise RecordSchemaError("feature_dim", str(DEFAULT_FEATURE_DIM), str(feature_dim))
+        if tuple(config.get("feature_contract", ())) != FEATURE_CONTRACT:
+            raise RecordSchemaError("feature_contract", str(list(FEATURE_CONTRACT)), str(config.get("feature_contract")))
+        layer_indices = _config_layer_indices(config)
+        scorer = cls(feature_dim=feature_dim, layer_indices=layer_indices)
+        state_dict = torch.load(weights_path, map_location=device, weights_only=True)
+        scorer.load_state_dict(state_dict)
+        scorer.to(device)
+        scorer.eval()
+        return scorer
+
 
 def train_stageb_refresh_student(
     labels: str | Path,
     out: str | Path,
     *,
-    steps: int,
+    steps: int | None = None,
+    epochs: int | None = None,
+    batch_size: int = 1,
     device: str,
     features_source: str,
     seed: int = 0,
 ) -> dict[str, JsonReportValue]:
     if features_source != "synthetic-smoke":
         raise RecordSchemaError("features_source", "synthetic-smoke", features_source)
+    train_epochs = _resolve_epochs(steps=steps, epochs=epochs)
+    if batch_size != 1:
+        raise RecordSchemaError("batch_size", "1", str(batch_size))
     torch.manual_seed(seed)
     batches = load_stageb_student_batches(labels)
     layer_indices = tuple(int(item) for item in batches[0].features.layer_indices.tolist())
     scorer = StageBRefreshStudentScorer(feature_dim=DEFAULT_FEATURE_DIM, layer_indices=layer_indices).to(device)
     optimizer = torch.optim.AdamW(scorer.parameters(), lr=0.03, weight_decay=0.0)
     final_loss = torch.tensor(0.0)
-    for _step in range(max(1, steps)):
-        optimizer.zero_grad(set_to_none=True)
-        losses: list[torch.Tensor] = []
-        for batch in batches:
+    optimizer_steps = 0
+    generator = torch.Generator().manual_seed(seed)
+    for _epoch in range(train_epochs):
+        epoch_losses: list[torch.Tensor] = []
+        for index in torch.randperm(len(batches), generator=generator).tolist():
+            batch = batches[int(index)]
+            optimizer.zero_grad(set_to_none=True)
             features = _features_to_device(batch.features, device)
             pred = scorer.score_candidates(features=features)
-            losses.append(stageb_refresh_student_loss(pred, batch.utility_raw.to(device), batch.observed_mask.to(device)))
-        final_loss = torch.stack(losses).mean()
-        final_loss.backward()
-        optimizer.step()
+            loss = stageb_refresh_student_loss(pred, batch.utility_raw.to(device), batch.observed_mask.to(device))
+            loss.backward()
+            torch.nn.utils.clip_grad_norm_(scorer.parameters(), max_norm=1.0)
+            optimizer.step()
+            optimizer_steps += 1
+            epoch_losses.append(loss.detach())
+        final_loss = torch.stack(epoch_losses).mean()
     scorer.eval()
     cost = validate_stageb_student_inference_cost(_measure_decision_cost(scorer, batches[0]))
-    metrics = _metrics_payload(batches, steps=steps, loss=float(final_loss.detach().cpu()), cost=cost)
+    metrics = _metrics_payload(
+        batches,
+        epochs=train_epochs,
+        optimizer_steps=optimizer_steps,
+        batch_size=batch_size,
+        loss=float(final_loss.detach().cpu()),
+        cost=cost,
+    )
     scorer.cpu().save_pretrained(out, metrics)
     return metrics
 
@@ -154,6 +204,11 @@ def validate_stageb_student_feature_payload(payload: Mapping[str, StageBPayloadV
     leaked = FORBIDDEN_INFERENCE_FEATURE_KEYS.intersection(payload.keys())
     if leaked:
         raise RecordSchemaError("stageb student inference features", "cheap deployable features only", ",".join(sorted(leaked)))
+
+
+def build_stageb_student_features(artifact: StageBRefreshDecisionArtifact) -> StageBStudentFeatures:
+    validate_stageb_student_feature_payload(artifact.to_payload())
+    return _build_features(artifact)
 
 
 def validate_stageb_student_inference_cost(cost: StageBDecisionCost) -> StageBDecisionCost:
@@ -180,11 +235,21 @@ def validate_stageb_student_features(features: StageBStudentFeatures, *, feature
         raise RecordSchemaError("stageb student features", "floating tensor", str(features.values.dtype))
 
 
+def _resolve_epochs(*, steps: int | None, epochs: int | None) -> int:
+    if epochs is not None and steps is not None:
+        raise RecordSchemaError("train duration", "--epochs or --steps", "both")
+    train_epochs = epochs if epochs is not None else steps
+    if train_epochs is None:
+        train_epochs = 20
+    if train_epochs < 1:
+        raise RecordSchemaError("epochs", ">= 1", str(train_epochs))
+    return train_epochs
+
+
 def _batch_from_path(path: Path) -> StageBStudentBatch:
     artifact = load_stageb_refresh_artifact(path)
-    validate_stageb_student_feature_payload(artifact.to_payload())
     return StageBStudentBatch(
-        features=_build_features(artifact),
+        features=build_stageb_student_features(artifact),
         utility_raw=artifact.utility_raw,
         observed_mask=artifact.observed_mask,
     )
@@ -229,6 +294,31 @@ def _metadata_float(metadata: Mapping[str, JsonValue], primary: str, fallback: s
     return float(value)
 
 
+def _config_int(config: Mapping[str, JsonValue], key: str) -> int:
+    value = config.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise RecordSchemaError(key, "int", str(value))
+    return value
+
+
+def _config_layer_indices(config: Mapping[str, JsonValue]) -> tuple[int, ...]:
+    raw = config.get("layer_indices")
+    if not isinstance(raw, list) or not raw:
+        raise RecordSchemaError("layer_indices", "non-empty list", str(raw))
+    layers: list[int] = []
+    for item in raw:
+        if isinstance(item, str):
+            try:
+                layers.append(int(item))
+            except ValueError as exc:
+                raise RecordSchemaError("layer_indices", "list[int|str-int]", str(raw)) from exc
+        elif isinstance(item, int) and not isinstance(item, bool):
+            layers.append(item)
+        else:
+            raise RecordSchemaError("layer_indices", "list[int|str]", str(raw))
+    return tuple(layers)
+
+
 def _features_to_device(features: StageBStudentFeatures, device: str) -> StageBStudentFeatures:
     return StageBStudentFeatures(values=features.values.to(device), layer_indices=features.layer_indices.to(device))
 
@@ -249,7 +339,9 @@ def _measure_decision_cost(scorer: StageBRefreshStudentScorer, batch: StageBStud
 def _metrics_payload(
     batches: tuple[StageBStudentBatch, ...],
     *,
-    steps: int,
+    epochs: int,
+    optimizer_steps: int,
+    batch_size: int,
     loss: float,
     cost: StageBDecisionCost,
 ) -> dict[str, JsonReportValue]:
@@ -259,7 +351,10 @@ def _metrics_payload(
     return {
         "stage": "B",
         "checkpoint_schema": CHECKPOINT_SCHEMA,
-        "steps": steps,
+        "epochs": epochs,
+        "steps": epochs,
+        "optimizer_steps": optimizer_steps,
+        "batch_size": batch_size,
         "loss": loss,
         "label_count": len(batches),
         "observed_entry_count": observed_count,

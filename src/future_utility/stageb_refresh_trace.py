@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import argparse
+import hashlib
 from collections import Counter
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TypeAlias
 
 import torch
 
+from .oracle_capture import OracleCapture, OracleCaptureConfig
 from .records import JsonValue, RecordSchemaError
+from .stagea_llada_trace import _generate_vanilla, _load_llada_runtime
 from .stagea_trace import (
     BlockSpan,
     DatasetSample,
@@ -34,6 +38,7 @@ from .stageb_refresh_positions import (
     StageBDensePseudoTarget,
     StageBRefreshCandidatePosition,
 )
+from .stageb_refresh_proxy import online_proxy_feature_metadata
 from .stageb_refresh_records import (
     load_stageb_refresh_artifact,
     save_stageb_refresh_artifact,
@@ -53,6 +58,8 @@ class StageBTraceConfig:
     seed: int = 0
     num_layers: int = 2
     teacher_target_source: str = "dense_pseudo_targets"
+    backend: str = "synthetic"
+    model_name: str = "synthetic-stageb-refresh"
 
 
 @dataclass(frozen=True, slots=True)
@@ -114,6 +121,51 @@ def collect_stageb_refresh_trace(config: StageBTraceConfig) -> tuple[Path, ...]:
     return tuple(paths)
 
 
+def collect_stageb_llada_refresh_trace(args: argparse.Namespace) -> tuple[Path, ...]:
+    config = StageBTraceConfig(
+        dataset_path=Path(args.dataset),
+        out_dir=Path(args.out),
+        limit=int(args.limit),
+        max_new_tokens=int(args.max_new_tokens),
+        block_length=int(args.block_length),
+        policies=tuple(str(policy) for policy in args.policies),
+        seed=int(args.seed),
+        num_layers=int(args.num_layers),
+        backend="llada",
+        model_name=str(args.model_name),
+    )
+    _validate_config(config)
+    policies = parse_refresh_policies(config.policies)
+    _prepare_out_dir(config.out_dir)
+    stagea_config = _stagea_config(config)
+    model, tokenizer = _load_llada_runtime(args)
+    paths: list[Path] = []
+    for sample in _read_samples(config.dataset_path, config.limit):
+        prompt_ids = tokenizer.encode(f"Question: {sample.prompt}\nAnswer:", add_special_tokens=True)
+        input_ids = torch.tensor([prompt_ids], dtype=torch.long, device=model.device)
+        layer_indices = tuple(range(config.num_layers))
+        capture = OracleCapture(OracleCaptureConfig(capture_attention=False, layer_indices=layer_indices))
+        with torch.no_grad():
+            decode_record = _generate_vanilla(model=model, input_ids=input_ids, tokenizer=tokenizer, args=args, oracle_capture=capture)
+        final_frame = decode_record[-1].as_batch()
+        response_ids = tuple(int(token) for token in final_frame.generated_tokens[0].detach().cpu().tolist())
+        if len(response_ids) < config.max_new_tokens:
+            raise RecordSchemaError("generated_tokens", f"at least {config.max_new_tokens}", str(len(response_ids)))
+        response_ids = response_ids[: config.max_new_tokens]
+        input_ids_cpu = torch.tensor((*prompt_ids, *response_ids), dtype=torch.long)
+        trace_hash = _trace_hash(sample, tuple(prompt_ids), response_ids, stagea_config)
+        draft = StageBTraceDraft(
+            sample=sample,
+            config=config,
+            input_ids=input_ids_cpu,
+            prompt_len=len(prompt_ids),
+            trace_hash=trace_hash,
+            config_hash=hashlib.sha256(f"{args.model_path}:{args.max_new_tokens}:{args.block_length}".encode()).hexdigest(),
+        )
+        paths.extend(_write_sample_trace(draft, policies))
+    return tuple(paths)
+
+
 def inspect_stageb_refresh_trace(paths: Sequence[str | Path]) -> StageBTraceInspection:
     if not paths:
         raise RecordSchemaError("trace paths", "non-empty Stage-B artifacts", "empty")
@@ -168,11 +220,11 @@ def _artifact_for_span(
             span=span,
         )
     )
-    return StageBRefreshDecisionArtifact(
+    artifact = StageBRefreshDecisionArtifact(
         sample_id=draft.sample.sample_id,
         dataset_name=draft.config.dataset_path.stem,
         split="test",
-        model_name="synthetic-stageb-refresh",
+        model_name=draft.config.model_name,
         decoding_config_hash=draft.config_hash,
         input_ids=draft.input_ids,
         prompt_len=draft.prompt_len,
@@ -191,12 +243,13 @@ def _artifact_for_span(
         observed_mask=torch.ones_like(utility_raw, dtype=torch.bool),
         raw_metadata={
             "teacher_target_source": draft.config.teacher_target_source,
+            "trace_backend": draft.config.backend,
             "dense_trace_hash": draft.trace_hash,
             "block_response_start": span.start,
             "block_response_end": span.end,
         },
         cost_metadata={
-            "backend": "synthetic",
+            "backend": draft.config.backend,
             "mixed_cache_policy": policy.value,
             "trace_hash": draft.trace_hash,
             "uses_gold_teacher_input": False,
@@ -213,6 +266,12 @@ def _artifact_for_span(
             cache_state.cache_age,
             cache_state.last_refresh_step,
         ),
+    )
+    # Bake the online_* drift/sensitivity means into the base trace metadata so finite/gradient/
+    # proxy labels all inherit them and the student reads the real signal (not the fallback).
+    return replace(
+        artifact,
+        proxy_metadata={**artifact.proxy_metadata, **online_proxy_feature_metadata(artifact)},
     )
 
 
@@ -249,6 +308,10 @@ def _validate_config(config: StageBTraceConfig) -> None:
         raise RecordSchemaError("max_new_tokens", "> block_length", str(config.max_new_tokens))
     if config.teacher_target_source != "dense_pseudo_targets":
         raise RecordSchemaError("teacher_target_source", "dense_pseudo_targets", config.teacher_target_source)
+    if config.backend not in {"synthetic", "llada"}:
+        raise RecordSchemaError("backend", "synthetic|llada", config.backend)
+    if not config.model_name:
+        raise RecordSchemaError("model_name", "non-empty string", config.model_name)
 
 
 def _prepare_out_dir(out_dir: Path) -> None:

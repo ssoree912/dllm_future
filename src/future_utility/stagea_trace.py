@@ -220,9 +220,9 @@ def _prompt_from_jsonl(line: str) -> str:
     payload = json.loads(line)
     if not isinstance(payload, dict):
         raise RecordSchemaError("dataset row", "JSON object", type(payload).__name__)
-    prompt = payload.get("question", payload.get("prompt", ""))
+    prompt = payload.get("question", payload.get("problem", payload.get("prompt", "")))
     if not isinstance(prompt, str) or not prompt:
-        raise RecordSchemaError("dataset prompt", "non-empty string question/prompt", type(prompt).__name__)
+        raise RecordSchemaError("dataset prompt", "non-empty string question/problem/prompt", type(prompt).__name__)
     return prompt
 
 

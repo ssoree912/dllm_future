@@ -32,7 +32,8 @@ class StageBRefreshStudentTests(unittest.TestCase):
             metrics = train_stageb_refresh_student(
                 labels,
                 out,
-                steps=20,
+                epochs=20,
+                batch_size=1,
                 device="cpu",
                 features_source="synthetic-smoke",
                 seed=3,
@@ -43,6 +44,9 @@ class StageBRefreshStudentTests(unittest.TestCase):
         self.assertGreater(metrics["negative_label_count"], 0)
         self.assertEqual(metrics["observed_entry_count"], 3)
         self.assertEqual(metrics["unobserved_entry_count"], 1)
+        self.assertEqual(metrics["epochs"], 20)
+        self.assertEqual(metrics["batch_size"], 1)
+        self.assertEqual(metrics["optimizer_steps"], 20)
         self.assertEqual(metrics["uses_attention_at_inference"], False)
         self.assertEqual(config["uses_attention_at_inference"], False)
         forbidden = {"candidate_fresh_hidden", "fresh_key_states", "fresh_value_states", "attention_map"}
@@ -86,6 +90,83 @@ class StageBRefreshStudentTests(unittest.TestCase):
             )
         self.assertIn("decision_cost_fraction_of_saved_refresh_compute", str(cost_error.exception))
 
+    def test_loads_saved_student_checkpoint_for_inference(self) -> None:
+        # Given: a saved Stage-B student checkpoint and a tiny feature tensor.
+        from future_utility.stageb_refresh_student import (
+            DEFAULT_FEATURE_DIM,
+            StageBRefreshStudentScorer,
+            StageBStudentFeatures,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            scorer = StageBRefreshStudentScorer(feature_dim=DEFAULT_FEATURE_DIM, layer_indices=(0, 1))
+            features = StageBStudentFeatures(
+                values=torch.ones((2, 3, DEFAULT_FEATURE_DIM), dtype=torch.float32),
+                layer_indices=torch.tensor([0, 1], dtype=torch.long),
+            )
+            expected = scorer.score_candidates(features=features)
+            scorer.save_pretrained(root, {"stage": "B"})
+
+            # When: the checkpoint is loaded through the public inference path.
+            loaded = StageBRefreshStudentScorer.from_pretrained(root)
+            actual = loaded.score_candidates(features=features)
+
+        # Then: loaded weights reproduce the same candidate scores.
+        torch.testing.assert_close(actual, expected)
+
+    def test_rejects_malformed_checkpoint_schema_and_feature_dimension(self) -> None:
+        # Given: saved Stage-B student checkpoints with malformed inference metadata.
+        from future_utility.records import RecordSchemaError
+        from future_utility.stageb_refresh_student import (
+            DEFAULT_FEATURE_DIM,
+            StageBRefreshStudentScorer,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            bad_schema = root / "bad-schema"
+            bad_dim = root / "bad-dim"
+            bad_contract = root / "bad-contract"
+            bad_json = root / "bad-json"
+            bad_layer = root / "bad-layer"
+            scorer = StageBRefreshStudentScorer(feature_dim=DEFAULT_FEATURE_DIM, layer_indices=(0, 1))
+            scorer.save_pretrained(bad_schema, {"stage": "B"})
+            scorer.save_pretrained(bad_dim, {"stage": "B"})
+            scorer.save_pretrained(bad_contract, {"stage": "B"})
+            scorer.save_pretrained(bad_json, {"stage": "B"})
+            scorer.save_pretrained(bad_layer, {"stage": "B"})
+            schema_config = json.loads((bad_schema / "config.json").read_text(encoding="utf-8"))
+            schema_config["checkpoint_schema"] = "stageb_refresh_student_v0"
+            (bad_schema / "config.json").write_text(json.dumps(schema_config), encoding="utf-8")
+            dim_config = json.loads((bad_dim / "config.json").read_text(encoding="utf-8"))
+            dim_config["feature_dim"] = DEFAULT_FEATURE_DIM + 1
+            (bad_dim / "config.json").write_text(json.dumps(dim_config), encoding="utf-8")
+            contract_config = json.loads((bad_contract / "config.json").read_text(encoding="utf-8"))
+            contract_config["feature_contract"] = ["wrong_feature"] * DEFAULT_FEATURE_DIM
+            (bad_contract / "config.json").write_text(json.dumps(contract_config), encoding="utf-8")
+            (bad_json / "config.json").write_text("{bad json", encoding="utf-8")
+            layer_config = json.loads((bad_layer / "config.json").read_text(encoding="utf-8"))
+            layer_config["layer_indices"] = ["not-an-int"]
+            (bad_layer / "config.json").write_text(json.dumps(layer_config), encoding="utf-8")
+
+            # When / Then: checkpoint loading rejects schema, feature, and config-format drift.
+            with self.assertRaises(RecordSchemaError) as schema_error:
+                StageBRefreshStudentScorer.from_pretrained(bad_schema)
+            with self.assertRaises(RecordSchemaError) as dim_error:
+                StageBRefreshStudentScorer.from_pretrained(bad_dim)
+            with self.assertRaises(RecordSchemaError) as contract_error:
+                StageBRefreshStudentScorer.from_pretrained(bad_contract)
+            with self.assertRaises(RecordSchemaError) as json_error:
+                StageBRefreshStudentScorer.from_pretrained(bad_json)
+            with self.assertRaises(RecordSchemaError) as layer_error:
+                StageBRefreshStudentScorer.from_pretrained(bad_layer)
+        self.assertIn("checkpoint_schema", str(schema_error.exception))
+        self.assertIn("feature_dim", str(dim_error.exception))
+        self.assertIn("feature_contract", str(contract_error.exception))
+        self.assertIn("student checkpoint config", str(json_error.exception))
+        self.assertIn("layer_indices", str(layer_error.exception))
+
     def test_train_student_rejects_measured_over_budget_decision_cost(self) -> None:
         # Given: a valid Stage-B label set and a measured decision pass that takes too long.
         from future_utility.records import RecordSchemaError
@@ -110,6 +191,27 @@ class StageBRefreshStudentTests(unittest.TestCase):
                     )
         self.assertIn("decision_cost_fraction_of_saved_refresh_compute", str(cost_error.exception))
 
+    def test_train_student_rejects_conflicting_duration_arguments(self) -> None:
+        from future_utility.records import RecordSchemaError
+        from future_utility.stageb_refresh_records import save_stageb_refresh_artifact
+        from future_utility.stageb_refresh_student import train_stageb_refresh_student
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            labels = root / "labels"
+            labels.mkdir()
+            save_stageb_refresh_artifact(_stageb_artifact(), labels / "label.pt")
+
+            with self.assertRaises(RecordSchemaError):
+                train_stageb_refresh_student(
+                    labels,
+                    root / "student",
+                    steps=1,
+                    epochs=1,
+                    device="cpu",
+                    features_source="synthetic-smoke",
+                )
+
     @unittest.skipUnless(torch.cuda.is_available(), "CUDA is required for GPU device regression coverage")
     def test_train_student_measures_decision_cost_on_gpu_device(self) -> None:
         # Given: a valid Stage-B label set and a GPU training device.
@@ -127,13 +229,14 @@ class StageBRefreshStudentTests(unittest.TestCase):
             metrics = train_stageb_refresh_student(
                 labels,
                 out,
-                steps=1,
+                epochs=1,
                 device="cuda:0",
                 features_source="synthetic-smoke",
             )
 
             # Then: the checkpoint is saved after cost measurement without CPU/CUDA tensor mismatch.
             self.assertEqual(metrics["steps"], 1)
+            self.assertEqual(metrics["optimizer_steps"], 1)
             self.assertTrue((out / "pytorch_model.bin").exists())
 
 

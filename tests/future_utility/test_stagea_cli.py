@@ -6,17 +6,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import TypeAlias
+from typing import NamedTuple, TypeAlias
 
 import torch
 
 from future_utility.records import JsonValue
+from future_utility.stagea_records import save_stagea_label_artifact
 from tests.future_utility.stagea_cli_llada_fakes import (
     ATTENTION_PAYLOAD_KEYS,
     fake_generate_with_attention,
     fake_generate_without_attention,
     run_fake_llada_collect,
 )
+from tests.future_utility.test_stagea_retention_features import _attention_artifact
 
 TestJsonNode: TypeAlias = JsonValue | list["TestJsonNode"] | dict[str, "TestJsonNode"]
 
@@ -214,6 +216,167 @@ class StageACliTraceTests(unittest.TestCase):
 class StageACliEvalSignalTests(unittest.TestCase):
     def test_llada_attention_labels_eval_stage_a_without_resource_metrics(self) -> None:
         _assert_llada_attention_labels_eval_stage_a_without_resource_metrics(self)
+
+
+class StageACliRetentionTests(unittest.TestCase):
+    def test_build_retention_labels_cli_emits_json_contract(self) -> None:
+        # Given: paired current/future attention artifacts for three retention candidates.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fixture = _write_retention_attention_artifacts(Path(tmp_dir))
+
+            # When: retention-label generation is driven through the CLI.
+            result = _run_build_retention_labels(fixture)
+
+        # Then: the label JSON exposes the Stage-A retention contract.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        _assert_retention_payload_base(self, payload)
+        self.assertEqual(payload["label_schema"], "stagea_retention_labels_v1")
+
+    def test_build_retention_features_cli_emits_deployable_feature_contract(self) -> None:
+        # Given: retention labels produced through the public CLI.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fixture = _write_retention_attention_artifacts(Path(tmp_dir))
+            label_result = _run_build_retention_labels(fixture)
+            self.assertEqual(label_result.returncode, 0, label_result.stderr)
+
+            # When: deployable retention features are generated from those labels.
+            result = _run_build_retention_features(fixture)
+
+        # Then: the feature JSON preserves candidate mapping and inference flags.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        _assert_retention_payload_base(self, payload)
+        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v1")
+        self.assertEqual(payload["uses_current_attention_at_inference"], False)
+
+    def test_train_retention_student_cli_emits_checkpoint_contract(self) -> None:
+        # Given: retention features produced through the public CLI.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fixture = _write_retention_attention_artifacts(Path(tmp_dir))
+            _prepare_retention_features(self, fixture)
+
+            # When: the retention student is trained from deployable features.
+            result = _run_train_retention_student(fixture)
+
+        # Then: the training JSON identifies the retention checkpoint schema.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        _assert_retention_payload_base(self, payload)
+        self.assertEqual(payload["checkpoint_schema"], "stagea_retention_student_v1")
+        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v1")
+
+    def test_eval_retention_student_cli_reports_retention_overlap(self) -> None:
+        # Given: a retention student checkpoint trained through the public CLI.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            fixture = _write_retention_attention_artifacts(Path(tmp_dir))
+            _prepare_retention_features(self, fixture)
+            train_result = _run_train_retention_student(fixture)
+            self.assertEqual(train_result.returncode, 0, train_result.stderr)
+
+            # When: the checkpoint is evaluated at a half-retention budget.
+            result = _run_stagea(
+                "eval-retention-student",
+                "--checkpoint",
+                str(fixture.checkpoint),
+                "--labels",
+                str(fixture.features),
+                "--retention",
+                "0.5",
+            )
+
+        # Then: the eval JSON reports the retention budget and beats random top-k.
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        _assert_retention_payload_base(self, payload)
+        self.assertEqual(payload["retention"], 0.5)
+        self.assertGreater(payload["student_topk_overlap"], payload["random_topk_overlap"])
+
+
+class RetentionCliFixture(NamedTuple):
+    current: Path
+    future: Path
+    labels: Path
+    features: Path
+    checkpoint: Path
+
+
+def _write_retention_attention_artifacts(root: Path) -> RetentionCliFixture:
+    current = root / "current.pt"
+    future = root / "future.pt"
+    labels = root / "retention-labels.pt"
+    features = root / "features"
+    checkpoint = root / "student"
+    save_stagea_label_artifact(
+        _attention_artifact(
+            "current_attention_baseline",
+            torch.tensor([[1.0, 2.0, 4.0], [2.0, 1.0, 3.0]]),
+        ),
+        current,
+    )
+    save_stagea_label_artifact(
+        _attention_artifact(
+            "future_attention_teacher",
+            torch.tensor([[5.0, 7.0, 11.0], [3.0, 8.0, 13.0]]),
+        ),
+        future,
+    )
+    return RetentionCliFixture(current, future, labels, features, checkpoint)
+
+
+def _prepare_retention_features(test_case: unittest.TestCase, fixture: RetentionCliFixture) -> None:
+    label_result = _run_build_retention_labels(fixture)
+    test_case.assertEqual(label_result.returncode, 0, label_result.stderr)
+    feature_result = _run_build_retention_features(fixture)
+    test_case.assertEqual(feature_result.returncode, 0, feature_result.stderr)
+
+
+def _run_build_retention_labels(fixture: RetentionCliFixture) -> subprocess.CompletedProcess[str]:
+    return _run_stagea(
+        "build-retention-labels",
+        "--current-attention",
+        str(fixture.current),
+        "--future-attention",
+        str(fixture.future),
+        "--keep-drop-pair",
+        "2:7",
+        "--keep-drop-pair",
+        "3:2",
+        "--out",
+        str(fixture.labels),
+    )
+
+
+def _run_build_retention_features(fixture: RetentionCliFixture) -> subprocess.CompletedProcess[str]:
+    return _run_stagea(
+        "build-retention-features",
+        "--labels",
+        str(fixture.labels),
+        "--out",
+        str(fixture.features),
+        "--source",
+        "synthetic-smoke",
+    )
+
+
+def _run_train_retention_student(fixture: RetentionCliFixture) -> subprocess.CompletedProcess[str]:
+    return _run_stagea(
+        "train-retention-student",
+        "--labels",
+        str(fixture.features),
+        "--out",
+        str(fixture.checkpoint),
+        "--epochs",
+        "80",
+        "--seed",
+        "11",
+    )
+
+
+def _assert_retention_payload_base(test_case: unittest.TestCase, payload: dict[str, TestJsonNode]) -> None:
+    test_case.assertEqual(payload["stage"], "A")
+    test_case.assertEqual(payload["student_kind"], "retention")
+    test_case.assertEqual(payload["candidate_positions"], [2, 3, 7])
 
 
 def _run_stagea(*args: str) -> subprocess.CompletedProcess[str]:
