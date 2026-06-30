@@ -67,7 +67,7 @@ def collect_llada_dense_trace(args: argparse.Namespace) -> tuple[Path, ...]:
 def _load_llada_runtime(args: argparse.Namespace) -> tuple:
     from transformers import AutoTokenizer
     from src.models import LLaDAModelLM
-    from future_utility.llada_remote_code import should_trust_remote_code
+    from src.future_utility.llada_remote_code import should_trust_remote_code
 
     model_path = _resolve_model_path(Path(args.model_path))
     trust_remote_code = should_trust_remote_code(str(model_path))

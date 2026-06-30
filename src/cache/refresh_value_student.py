@@ -1,20 +1,44 @@
-"""Proxy to d2Cache's RefreshValueStudentCache."""
 from __future__ import annotations
 
-import sys
 from pathlib import Path
+from typing import Final, Protocol
 
-_D2C_SRC = str(Path("/workspace/dllm/d2Cache/src"))
+from src.future_utility.runtime_student_refresh_cache import RuntimeStudentRefreshValueCache
 
-
-def _load():
-    if _D2C_SRC not in sys.path:
-        sys.path.insert(0, _D2C_SRC)
-    from cache.refresh_value_student import RefreshValueStudentCache  # type: ignore[import]
-    return RefreshValueStudentCache
+DEFAULT_MASK_TOKEN_ID: Final = 126336
 
 
-def __getattr__(name: str):
-    if name == "RefreshValueStudentCache":
-        return _load()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+class RefreshValueStudentModelConfig(Protocol):
+    num_attention_heads: int
+    num_key_value_heads: int
+
+
+class RefreshValueStudentCache(RuntimeStudentRefreshValueCache):
+    def __init__(
+        self,
+        model_config: RefreshValueStudentModelConfig,
+        *,
+        student_checkpoint: str | Path,
+        future_utility_src: str | Path | None = None,
+        budget: int = 4,
+        full_refresh_period: int = 16,
+        prompt_refresh_period: int = 50,
+        block_length: int = 32,
+        mask_token_id: int | None = None,
+    ) -> None:
+        del future_utility_src
+        super().__init__(
+            model_config,
+            student_checkpoint=student_checkpoint,
+            budget=budget,
+            full_refresh_period=full_refresh_period,
+            prompt_refresh_period=prompt_refresh_period,
+            mask_token_id=_mask_token_id(model_config, mask_token_id),
+            block_length=block_length,
+        )
+
+
+def _mask_token_id(model_config: RefreshValueStudentModelConfig, override: int | None) -> int:
+    if override is not None:
+        return override
+    return int(getattr(model_config, "mask_token_id", DEFAULT_MASK_TOKEN_ID))

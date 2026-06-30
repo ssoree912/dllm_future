@@ -200,8 +200,8 @@ class StageBRefreshSchedulerTests(unittest.TestCase):
                 second = scorer.network[2]
                 first.weight.zero_()
                 first.bias.zero_()
-                first.weight[0, 4] = -1.0
-                first.bias[0] = 0.25
+                first.weight[0, 1] = 1.0
+                first.bias[0] = -0.8
                 second.weight.zero_()
                 second.bias.zero_()
                 second.weight[0, 0] = 1.0
@@ -398,23 +398,23 @@ class StageBRefreshSchedulerTests(unittest.TestCase):
             ret_ckpt = root / "retention"
             ref_ckpt = root / "refresh"
 
-            # Retention scorer: score position 6 (index 1) higher by using absolute_position feature (index 6).
+            # Retention scorer: score the farther-frontier candidate higher via frontier feature (index 2).
             ret_scorer = StageARetentionStudentScorer(feature_dim=DEFAULT_RETENTION_FEATURE_DIM, layer_indices=(0, 1))
             with torch.no_grad():
                 ret_scorer.network[0].weight.zero_()
                 ret_scorer.network[0].bias.zero_()
-                ret_scorer.network[0].weight[0, 6] = 10.0
+                ret_scorer.network[0].weight[0, 2] = 10.0
                 ret_scorer.network[2].weight.zero_()
                 ret_scorer.network[2].bias.zero_()
                 ret_scorer.network[2].weight[0, 0] = 1.0
             ret_scorer.save_pretrained(ret_ckpt)
 
-            # Refresh scorer: heavily prefers position 2 (index 0) via age feature (index 4 in stageb).
+            # Refresh scorer: heavily prefers position 2 (index 0) via changed-context exposure feature.
             ref_scorer = StageBRefreshStudentScorer(feature_dim=DEFAULT_FEATURE_DIM, layer_indices=(0, 1))
             with torch.no_grad():
                 ref_scorer.network[0].weight.zero_()
                 ref_scorer.network[0].bias.zero_()
-                ref_scorer.network[0].weight[0, 4] = -10.0
+                ref_scorer.network[0].weight[0, 0] = -10.0
                 ref_scorer.network[0].bias[0] = 5.0
                 ref_scorer.network[2].weight.zero_()
                 ref_scorer.network[2].bias.zero_()

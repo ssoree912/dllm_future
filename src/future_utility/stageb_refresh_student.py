@@ -16,27 +16,15 @@ from .stageb_refresh_payloads import StageBPayloadValue
 from .stageb_refresh_records import load_stageb_refresh_artifact
 from .stageb_refresh_student_losses import stageb_refresh_student_loss
 
-CHECKPOINT_SCHEMA: Final = "stageb_refresh_student_v1"
-DEFAULT_FEATURE_DIM: Final = 15
+CHECKPOINT_SCHEMA: Final = "stageb_refresh_student_v2"
+DEFAULT_FEATURE_DIM: Final = 3
 DEFAULT_LAYER_EMBEDDING_DIM: Final = 2
 MAX_DECISION_COST_FRACTION: Final = 0.05
 SYNTHETIC_SAVED_REFRESH_SECONDS_PER_OBSERVED_ENTRY: Final = 0.2
 FEATURE_CONTRACT: Final = (
-    "token_state",
-    "cache_age",
-    "last_refresh_step",
-    "absolute_position",
-    "response_position",
-    "block_index",
-    "block_position",
-    "local_mask_decoded_prefix",
-    "local_mask_masked_suffix",
-    "step_index",
-    "previous_proxy_score",
-    "online_exposure",
-    "lagged_reader_sensitivity",
-    "confidence_delta",
-    "entropy_delta",
+    "changed_context_exposure",
+    "reader_sensitivity",
+    "exposure_sensitivity_product",
 )
 FORBIDDEN_INFERENCE_FEATURE_KEYS: Final = frozenset(
     {
@@ -264,34 +252,14 @@ def _build_features(artifact: StageBRefreshDecisionArtifact) -> StageBStudentFea
 def _candidate_features(artifact: StageBRefreshDecisionArtifact, layer: int, candidate_index: int) -> tuple[float, ...]:
     candidate = artifact.candidate_positions[candidate_index]
     seq_len = max(int(artifact.input_ids.numel()), 1)
-    response_pos = max(candidate.position - artifact.prompt_len, 0)
-    max_token = max(float(artifact.input_ids.max().item()), 1.0)
-    proxy = artifact.proxy_metadata
     active_distance = min(abs(candidate.position - pos) for pos in artifact.active_query_positions) / float(seq_len)
+    exposure = float(artifact.mixed_cache_state.cache_age[layer, candidate_index].item()) / float(artifact.decision_step + layer + 1)
+    sensitivity = 1.0 - min(max(active_distance, 0.0), 1.0)
     return (
-        float(artifact.input_ids[candidate.position].item()) / max_token,
-        float(artifact.mixed_cache_state.cache_age[layer, candidate_index].item()) / float(artifact.decision_step + layer + 1),
-        float(artifact.mixed_cache_state.last_refresh_step[layer, candidate_index].item()) / float(artifact.decision_step + 1),
-        float(candidate.position) / float(seq_len),
-        float(response_pos) / float(seq_len),
-        float(artifact.block_index),
-        float(response_pos % max(len(artifact.candidate_positions), 1)) / float(max(len(artifact.candidate_positions), 1)),
-        1.0 if candidate.region == "decoded_prefix" else 0.0,
-        1.0 if candidate.region == "masked_suffix" else 0.0,
-        float(artifact.decision_step),
-        _metadata_float(proxy, "online_product_mean", "lagged_attention_mean"),
-        _metadata_float(proxy, "online_changed_context_exposure_mean", "candidate_count"),
-        _metadata_float(proxy, "online_lagged_reader_sensitivity_mean", "lagged_attention_mean"),
-        _metadata_float(proxy, "confidence_delta_mean", "decision_step"),
-        _metadata_float(proxy, "entropy_delta_mean", "candidate_count") + active_distance,
+        exposure,
+        sensitivity,
+        exposure * sensitivity,
     )
-
-
-def _metadata_float(metadata: Mapping[str, JsonValue], primary: str, fallback: str) -> float:
-    value = metadata.get(primary, metadata.get(fallback, 0.0))
-    if isinstance(value, bool) or isinstance(value, str):
-        return 0.0
-    return float(value)
 
 
 def _config_int(config: Mapping[str, JsonValue], key: str) -> int:

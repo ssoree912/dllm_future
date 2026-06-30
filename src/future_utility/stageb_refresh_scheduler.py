@@ -369,18 +369,14 @@ def _build_retention_features_from_artifact(record: StageBRefreshDecisionArtifac
     n_cands = len(positions)
     seq_len = float(max(record.prompt_len + max(positions) + 1, record.prompt_len + 1)) if positions else float(record.prompt_len + 1)
     utility = record.utility_raw.to(dtype=torch.float32)
-    variance = utility.var(dim=0, unbiased=False).unsqueeze(0).expand(n_layers, -1)
     ly = torch.arange(n_layers, dtype=torch.float32)
     denom = ((ly - ly.mean()) ** 2).sum()
     slope_1d = ((ly - ly.mean()).unsqueeze(1) * (utility - utility.mean(0))).sum(0) / denom.clamp(min=1e-8)
     slope = slope_1d.unsqueeze(0).expand(n_layers, -1)
-    frontier = max(record.active_query_positions) if record.active_query_positions else (positions[-1] if positions else 0)
-    dist = torch.tensor([(frontier - p) / seq_len for p in positions], dtype=torch.float32).unsqueeze(0).expand(n_layers, -1)
+    active = record.active_query_positions or (positions[-1],)
+    dist = torch.tensor([min(abs(p - query) for query in active) / seq_len for p in positions], dtype=torch.float32).unsqueeze(0).expand(n_layers, -1)
     age = record.mixed_cache_state.cache_age.to(dtype=torch.float32)
-    refresh = record.mixed_cache_state.last_refresh_step.to(dtype=torch.float32) / float(record.decision_step + 1)
-    abs_pos = torch.tensor([p / seq_len for p in positions], dtype=torch.float32).unsqueeze(0).expand(n_layers, -1)
-    block_f = torch.full((n_layers, n_cands), float(record.block_index), dtype=torch.float32)
-    values = torch.stack([utility, variance, slope, dist, age, refresh, abs_pos, block_f], dim=-1).clamp(-1e6, 1e6)
+    values = torch.stack([utility, slope, dist, age], dim=-1).clamp(-1e6, 1e6)
     features = StageARetentionFeatures(
         values=values,
         layer_indices=torch.tensor(list(record.layer_indices), dtype=torch.long),

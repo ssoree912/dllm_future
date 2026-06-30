@@ -263,19 +263,14 @@ def _synthetic_retention_features_from_label(label: StageATeacherLabelArtifact) 
         [min(abs(int(candidate) - active) for active in active_positions) / float(seq_len) for candidate in candidates.tolist()],
         dtype=torch.float32,
     )
-    absolute = candidates.to(dtype=torch.float32) / float(seq_len)
     age = (layers.to(dtype=torch.float32) + float(label.decision_step + 1)).unsqueeze(1).expand(layers.numel(), candidates.numel())
-    proxy = ((torch.reciprocal(age + 1.0) + (1.0 - frontier).unsqueeze(0) + (1.0 - absolute).unsqueeze(0)) / 3.0).clamp(0.0, 1.0)
+    proxy = ((torch.reciprocal(age + 1.0) + (1.0 - frontier).unsqueeze(0)) / 2.0).clamp(0.0, 1.0)
     values = torch.stack(
         (
             proxy,
             torch.zeros_like(proxy),
-            torch.zeros_like(proxy),
             frontier.unsqueeze(0).expand_as(proxy),
             age,
-            torch.zeros_like(proxy),
-            absolute.unsqueeze(0).expand_as(proxy),
-            torch.full_like(proxy, float(label.block_index)),
         ),
         dim=-1,
     )
@@ -284,13 +279,10 @@ def _synthetic_retention_features_from_label(label: StageATeacherLabelArtifact) 
         layer_indices=layers,
         candidate_positions=candidates,
         source_metadata={
-            "importance_proxy_source": "normalized_inverse_age_frontier_absolute_position",
-            "importance_variance_source": "unavailable_zero",
-            "importance_slope_source": "unavailable_zero",
+            "reader_importance_source": "normalized_inverse_age_frontier",
+            "reader_importance_delta_source": "unavailable_zero",
             "frontier_distance_source": "protected_active_positions_normalized_by_seq_len",
             "cache_age_source": "synthetic_decision_step",
-            "last_refresh_step_source": "unavailable_zero_normalized_by_decision_step",
-            "absolute_position_source": "candidate_position_normalized_by_seq_len",
         },
     )
 

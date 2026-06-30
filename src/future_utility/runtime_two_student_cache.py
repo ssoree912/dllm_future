@@ -5,6 +5,7 @@ from pathlib import Path
 
 import torch
 
+from src.cache.base import AttentionContext, CacheState
 from src.frame import Frame
 
 from .runtime_refresh_cache import RefreshCacheConfig, _selected_offsets
@@ -161,8 +162,69 @@ class RuntimeTwoStudentCache(RuntimeStudentRefreshValueCache):
     def attention(self, layer_idx, x, q_proj, k_proj, v_proj, attention_mask=None):
         if self._retention_keep_mask is not None:
             attention_mask = _add_retention_to_mask(x, attention_mask, self._retention_keep_mask, self._prompt_length or 0)
+        if self._selected_response_offsets is not None and self.state is CacheState.DECODE:
+            with self._retained_attention(layer_idx, x, q_proj, k_proj, v_proj, attention_mask) as ctx:
+                yield ctx
+            return
         with super().attention(layer_idx, x, q_proj, k_proj, v_proj, attention_mask) as ctx:
             yield ctx
+
+    @contextmanager
+    def _retained_attention(self, layer_idx, x, q_proj, k_proj, v_proj, attention_mask=None):
+        selected = self._selected_response_offsets
+        if selected is None:
+            raise RuntimeError("Two-student refresh offsets must be selected before attention.")
+        x_prompt = x[:, : self._prompt_length]
+        x_response = x[:, self._prompt_length :]
+        if selected.size(0) != x_response.size(0):
+            selected = selected[self.active_seq_mask]
+        batch, _, hidden = x_response.shape
+        refresh_index = selected + self._prompt_length
+        if self.refresh_prompt:
+            prompt_index = torch.arange(self._prompt_length, device=x.device).unsqueeze(0).expand(batch, -1)
+            selected_x = torch.gather(x_response, 1, selected.unsqueeze(-1).expand(-1, -1, hidden))
+            x_refresh = torch.cat((x_prompt, selected_x), dim=1)
+            refresh_index = torch.cat((prompt_index, refresh_index), dim=1)
+        else:
+            x_refresh = torch.gather(x_response, 1, selected.unsqueeze(-1).expand(-1, -1, hidden))
+
+        q_heads = int(self.model_config.num_attention_heads)
+        kv_heads = int(self.model_config.num_key_value_heads)
+        q = self.split_heads(q_proj(x_refresh), q_heads)
+        k = self.split_heads(k_proj(x_refresh), kv_heads)
+        v = self.split_heads(v_proj(x_refresh), kv_heads)
+        active_rows = torch.where(self.active_seq_mask)[0]
+        self.active_q_mask = torch.zeros(
+            batch,
+            self._prompt_length + x_response.size(1),
+            dtype=torch.bool,
+            device=x.device,
+        ).scatter_(1, refresh_index, True)
+        self._refresh_index = refresh_index
+        self._cache_kwargs = {
+            "active_rows": active_rows,
+            "cache_position": refresh_index,
+            "value_cache_position": refresh_index,
+        }
+        ctx = AttentionContext(q=q, k=k, v=v, attention_mask=attention_mask)
+        if (
+            attention_mask is not None
+            and attention_mask.dim() == 4
+            and attention_mask.size(-2) != q.size(-2)
+        ):
+            ctx.attention_mask = attention_mask[:, 0][self.active_q_mask].view(
+                q.size(0),
+                q.size(-2),
+                attention_mask.size(-1),
+            )[:, None]
+        yield ctx
+        self._cache_kwargs = None
+
+        if ctx.o is None:
+            raise RuntimeError("The attention output is not set in the context.")
+        row_indices = active_rows.unsqueeze(-1).expand_as(refresh_index)
+        self.attn_cache[layer_idx][row_indices, refresh_index] = ctx.o
+        ctx.o = self.attn_cache[layer_idx][self.active_seq_mask]
 
     def reset(self) -> None:
         self._retention_keep_mask = None

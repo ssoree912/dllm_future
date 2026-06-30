@@ -247,7 +247,7 @@ class StageACliRetentionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         _assert_retention_payload_base(self, payload)
-        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v1")
+        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v2")
         self.assertEqual(payload["uses_current_attention_at_inference"], False)
 
     def test_train_retention_student_cli_emits_checkpoint_contract(self) -> None:
@@ -263,8 +263,8 @@ class StageACliRetentionTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         payload = json.loads(result.stdout)
         _assert_retention_payload_base(self, payload)
-        self.assertEqual(payload["checkpoint_schema"], "stagea_retention_student_v1")
-        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v1")
+        self.assertEqual(payload["checkpoint_schema"], "stagea_retention_student_v2")
+        self.assertEqual(payload["feature_schema"], "stagea_retention_features_v2")
 
     def test_eval_retention_student_cli_reports_retention_overlap(self) -> None:
         # Given: a retention student checkpoint trained through the public CLI.

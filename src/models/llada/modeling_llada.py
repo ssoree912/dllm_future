@@ -601,7 +601,7 @@ class LLaDABlock(nn.Module):
                 sin = sin[active_q_mask].view(q.size(0), q.size(-2), sin.size(-1))
             q, k = apply_rotary_pos_emb(q, k, cos, sin)
 
-        from future_utility.oracle_capture import record_llada_post_cache_kv
+        from src.future_utility.oracle_capture import record_llada_post_cache_kv
 
         if past_key_values is not None:
             cache_kwargs = past_key_values.cache_kwargs
@@ -630,7 +630,7 @@ class LLaDABlock(nn.Module):
             is_causal=False,
             output_attentions=output_attentions,
         )
-        from future_utility.oracle_capture import record_llada_attention_weights
+        from src.future_utility.oracle_capture import record_llada_attention_weights
 
         record_llada_attention_weights(layer_idx=self.layer_idx, attention_weights=attn_weights)
 

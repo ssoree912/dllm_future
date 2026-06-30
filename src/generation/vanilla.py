@@ -22,7 +22,7 @@ from src.generation.vanilla_unmasking import confidence_unmasking
 from src.utils import is_block_diffusion
 
 if TYPE_CHECKING:
-    from future_utility.oracle_capture import OracleCapture
+    from src.future_utility.oracle_capture import OracleCapture
 
 
 @register("vanilla")

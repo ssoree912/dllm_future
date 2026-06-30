@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from enum import Enum
 from typing import assert_never
@@ -15,8 +14,6 @@ from .stageb_refresh_positions import StageBRefreshCandidatePosition
 
 class StageBRefreshPolicy(str, Enum):
     DENSE = "dense"
-    PERIODIC = "periodic"
-    RANDOM = "random"
     DLLM_CACHE_LOCAL = "dllm-cache-local"
     D2CACHE_LOCAL = "d2cache-local"
     DRIFT_ONLY = "drift-only"
@@ -113,10 +110,6 @@ def _cache_age(
     match request.policy:
         case StageBRefreshPolicy.DENSE:
             return 0
-        case StageBRefreshPolicy.PERIODIC:
-            return 0 if position % context.block_length == 0 else request.span.start + layer + 1
-        case StageBRefreshPolicy.RANDOM:
-            return 0 if _stable_bucket(request, candidate.position, layer) == 0 else request.span.start + layer + 2
         case StageBRefreshPolicy.DLLM_CACHE_LOCAL:
             return 0 if position % 2 == 0 else layer + 3
         case StageBRefreshPolicy.D2CACHE_LOCAL:
@@ -129,15 +122,3 @@ def _cache_age(
             return 0 if (position + layer + context.seed) % 3 == 0 else layer + 5
         case unreachable:
             assert_never(unreachable)
-
-
-def _stable_bucket(
-    request: StageBPolicyStateRequest,
-    position: int,
-    layer: int,
-) -> int:
-    digest = hashlib.sha256(
-        f"{request.context.trace_hash}:{request.policy.value}:"
-        f"{position}:{layer}:{request.context.seed}".encode()
-    ).digest()
-    return int(digest[0] % 3)

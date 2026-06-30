@@ -21,8 +21,8 @@ from .stagea_retention_features import (
 )
 from .stagea_student_losses import listwise_kl_loss, pairwise_rank_loss, topk_boundary_loss
 
-CHECKPOINT_SCHEMA: Final = "stagea_retention_student_v1"
-DEFAULT_RETENTION_FEATURE_DIM: Final = 8
+CHECKPOINT_SCHEMA: Final = "stagea_retention_student_v2"
+DEFAULT_RETENTION_FEATURE_DIM: Final = 4
 DEFAULT_LAYER_EMBEDDING_DIM: Final = 2
 MAX_DECISION_COST_FRACTION: Final = 0.05
 SYNTHETIC_SAVED_RETENTION_SECONDS_PER_OBSERVED_ENTRY: Final = 0.2

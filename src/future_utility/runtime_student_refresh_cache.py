@@ -38,6 +38,7 @@ class RuntimeStudentRefreshValueCache(RuntimeRefreshValueCache):
         self._student: StageBRefreshStudentScorer | None = None
         self._last_refresh_step: torch.Tensor | None = None
         self._previous_student_score: torch.Tensor | None = None
+        _ = self._student_for_device(torch.device("cpu"))
 
     def _select_response_offsets(self, block_mask: torch.Tensor, frame: Frame) -> torch.Tensor:
         generated = frame.generated_tokens
@@ -83,35 +84,15 @@ class RuntimeStudentRefreshValueCache(RuntimeRefreshValueCache):
             raise RuntimeError("Student scorer must be loaded before feature construction.")
         generated = frame.generated_tokens
         batch, response_len = generated.shape
-        seq_len = max(frame.prompts.size(-1) + response_len, 1)
-        offsets = torch.arange(response_len, device=generated.device, dtype=torch.float32).unsqueeze(0).expand(batch, -1)
-        max_token = generated.clamp_min(1).amax(dim=-1, keepdim=True).to(dtype=torch.float32)
         current_step = frame.steps.max(dim=-1, keepdim=True).values.clamp_min(0).to(dtype=torch.float32)
-        confidence = _confidence_or_zero(frame, generated)
-        uncertainty = torch.where(
-            torch.isfinite(confidence),
-            1.0 - confidence.clamp(0.0, 1.0),
-            torch.ones_like(confidence),
-        )
         active_distance = _active_distance(block_mask)
-        response_len_f = float(max(response_len, 1))
+        exposure = self._response_age.to(dtype=torch.float32) / (current_step + 1.0)
+        sensitivity = 1.0 / (active_distance + 1.0)
         base_rows = torch.stack(
             (
-                generated.to(dtype=torch.float32) / max_token.clamp_min(1.0),
-                self._response_age.to(dtype=torch.float32) / (current_step + 1.0),
-                self._last_refresh_step.to(dtype=torch.float32) / (current_step + 1.0),
-                (float(frame.prompts.size(-1)) + offsets) / float(seq_len),
-                offsets / float(seq_len),
-                _block_index(block_mask, self._block_length).to(dtype=torch.float32),
-                torch.remainder(offsets, response_len_f) / response_len_f,
-                generated.ne(self._mask_token_id).to(dtype=torch.float32),
-                generated.eq(self._mask_token_id).to(dtype=torch.float32),
-                current_step.expand_as(generated).to(dtype=torch.float32),
-                self._previous_student_score.to(dtype=torch.float32),
-                self._response_age.to(dtype=torch.float32),
-                1.0 / (active_distance + 1.0),
-                torch.where(torch.isfinite(confidence), confidence, torch.zeros_like(confidence)),
-                uncertainty + active_distance / float(seq_len),
+                exposure,
+                sensitivity,
+                exposure * sensitivity,
             ),
             dim=-1,
         )
@@ -121,12 +102,6 @@ class RuntimeStudentRefreshValueCache(RuntimeRefreshValueCache):
         return StageBStudentFeatures(values=values, layer_indices=layer_indices)
 
 
-def _confidence_or_zero(frame: Frame, generated: torch.Tensor) -> torch.Tensor:
-    if frame.confidence is None:
-        return torch.zeros_like(generated, dtype=torch.float32)
-    return frame.confidence.to(dtype=torch.float32)
-
-
 def _active_distance(block_mask: torch.Tensor) -> torch.Tensor:
     batch, response_len = block_mask.shape
     positions = torch.arange(response_len, device=block_mask.device, dtype=torch.float32).unsqueeze(0).expand(batch, -1)
@@ -134,12 +109,3 @@ def _active_distance(block_mask: torch.Tensor) -> torch.Tensor:
     active_positions = torch.where(block_mask, positions, fallback)
     nearest = active_positions.amin(dim=-1, keepdim=True)
     return (positions - nearest).abs()
-
-
-def _block_index(block_mask: torch.Tensor, block_length: int) -> torch.Tensor:
-    batch, response_len = block_mask.shape
-    positions = torch.arange(response_len, device=block_mask.device).unsqueeze(0).expand(batch, -1)
-    fallback = torch.full((batch, response_len), response_len, dtype=torch.long, device=block_mask.device)
-    first_active = torch.where(block_mask, positions, fallback).amin(dim=-1, keepdim=True)
-    block = first_active // max(block_length, 1)
-    return block.expand(batch, response_len)

@@ -12,8 +12,8 @@ import torch
 
 
 class StageBRefreshTraceTests(unittest.TestCase):
-    def test_collects_synthetic_mixed_cache_records(self) -> None:
-        # Given: one synthetic dataset row and three off-policy cache policies.
+    def test_collects_synthetic_dense_cache_records(self) -> None:
+        # Given: one synthetic dataset row and the paper-facing dense cache policy.
         from future_utility.stageb_refresh_records import load_stageb_refresh_artifact
         from future_utility.stageb_refresh_trace import (
             StageBTraceConfig,
@@ -24,7 +24,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
             dataset = _dataset(Path(tmp_dir))
             out_dir = Path(tmp_dir) / "trace"
 
-            # When: the Stage-B collector writes mixed-cache trace decisions.
+            # When: the Stage-B collector writes dense trace decisions.
             paths = collect_stageb_refresh_trace(
                 StageBTraceConfig(
                     dataset_path=dataset,
@@ -32,16 +32,16 @@ class StageBRefreshTraceTests(unittest.TestCase):
                     limit=1,
                     max_new_tokens=16,
                     block_length=8,
-                    policies=("dense", "periodic", "random"),
+                    policies=("dense",),
                 )
             )
 
             # Then: each record has Q_t, candidates, dense targets from generated frames,
             # and never marks gold/final answers as teacher input.
-            self.assertGreaterEqual(len(paths), 3)
+            self.assertEqual(len(paths), 2)
             records = tuple(load_stageb_refresh_artifact(path) for path in paths)
         policies = {record.mixed_cache_state.mixed_cache_policy for record in records}
-        self.assertEqual(policies, {"dense", "periodic", "random"})
+        self.assertEqual(policies, {"dense"})
         first = records[0]
         self.assertGreater(len(first.active_query_positions), 0)
         self.assertGreater(len(first.candidate_positions), 0)
@@ -83,7 +83,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
         self.assertEqual(policies, {"dllm-cache-local", "d2cache-local"})
 
     def test_inspect_reports_policy_distribution_and_candidate_counts(self) -> None:
-        # Given: a synthetic trace directory with three policies.
+        # Given: a synthetic dense trace directory.
         from future_utility.stageb_refresh_trace import (
             StageBTraceConfig,
             collect_stageb_refresh_trace,
@@ -99,7 +99,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
                     limit=1,
                     max_new_tokens=16,
                     block_length=8,
-                    policies=("dense", "periodic", "random"),
+                    policies=("dense",),
                 )
             )
 
@@ -109,7 +109,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
         # Then: the observable summary is sufficient for QA assertions.
         self.assertEqual(summary["stage"], "B")
         self.assertGreater(summary["decision_count"], 0)
-        self.assertEqual(summary["policies"], ["dense", "periodic", "random"])
+        self.assertEqual(summary["policies"], ["dense"])
         self.assertGreater(summary["candidate_count_total"], 0)
         self.assertGreater(summary["active_query_count_min"], 0)
         self.assertFalse(summary["uses_gold_teacher_input"])
@@ -195,8 +195,6 @@ class StageBRefreshTraceTests(unittest.TestCase):
                     "8",
                     "--policies",
                     "dense",
-                    "periodic",
-                    "random",
                     "--out",
                     str(out_dir),
                 ],
@@ -222,7 +220,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
         self.assertEqual(inspect.returncode, 0, inspect.stderr)
         payload = json.loads(inspect.stdout)
         self.assertEqual(payload["stage"], "B")
-        self.assertEqual(payload["policies"], ["dense", "periodic", "random"])
+        self.assertEqual(payload["policies"], ["dense"])
         self.assertGreater(payload["decision_count"], 0)
         self.assertFalse(payload["uses_gold_teacher_input"])
 
@@ -264,7 +262,6 @@ class StageBRefreshTraceTests(unittest.TestCase):
                 "8",
                 "--policies",
                 "dense",
-                "periodic",
                 "--num-layers",
                 "2",
                 "--out",
@@ -285,7 +282,7 @@ class StageBRefreshTraceTests(unittest.TestCase):
 
             # Then: real-backend wiring produces Stage-B refresh artifacts, not a backend-unavailable gate.
             self.assertEqual(returncode, 0)
-            self.assertGreaterEqual(len(paths), 2)
+            self.assertEqual(len(paths), 2)
             self.assertEqual(record.model_name, "LLaDA-8B-Base")
             self.assertEqual(record.cost_metadata["backend"], "llada")
             self.assertIsNotNone(record.finite_replay_payload)

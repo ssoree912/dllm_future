@@ -38,7 +38,7 @@ class StageARetentionStudentTests(unittest.TestCase):
             scores = scorer.score_candidates(features=_runtime_features())
 
         # Then: config is deployable, uses the Todo 2 contract, and learns above random overlap.
-        self.assertEqual(train_metrics["checkpoint_schema"], "stagea_retention_student_v1")
+        self.assertEqual(train_metrics["checkpoint_schema"], "stagea_retention_student_v2")
         self.assertEqual(config["feature_dim"], DEFAULT_RETENTION_FEATURE_DIM)
         self.assertEqual(config["uses_attention_at_inference"], False)
         self.assertEqual(config["uses_fresh_cache_at_inference"], False)
@@ -96,27 +96,23 @@ class StageARetentionStudentTests(unittest.TestCase):
                 checkpoint.mkdir()
                 torch.save({}, checkpoint / "pytorch_model.bin")
             (bad_schema / "config.json").write_text(
-                json.dumps({"checkpoint_schema": "wrong", "feature_dim": 8, "feature_contract": []}),
+                json.dumps({"checkpoint_schema": "wrong", "feature_dim": 4, "feature_contract": []}),
                 encoding="utf-8",
             )
             (bad_dim / "config.json").write_text(
                 json.dumps(
                     {
-                        "checkpoint_schema": "stagea_retention_student_v1",
-                        "feature_dim": 9,
+                        "checkpoint_schema": "stagea_retention_student_v2",
+                        "feature_dim": 5,
                         "scorer_dim": 32,
                         "layer_indices": [0],
                         "uses_attention_at_inference": False,
                         "uses_fresh_cache_at_inference": False,
                         "feature_contract": [
-                            "importance_proxy",
-                            "importance_variance_proxy",
-                            "importance_slope_proxy",
+                            "reader_importance",
+                            "reader_importance_delta",
                             "frontier_distance",
                             "cache_age",
-                            "last_refresh_step",
-                            "absolute_position",
-                            "block_index",
                         ],
                     }
                 ),

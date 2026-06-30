@@ -24,10 +24,10 @@ def _toy_retention_scorer(checkpoint_dir: Path, high_score_for_index: int = 0) -
         # Use constant positive bias so all candidates score positively
         scorer.network[2].bias.fill_(1.0)
         if high_score_for_index == 0:
-            # Slightly higher score for index 0 via absolute_position feature (index 6)
-            scorer.network[0].weight[0, 6] = -1.0
+            # Slightly higher score for index 0 via frontier feature (index 2).
+            scorer.network[0].weight[0, 2] = -1.0
         else:
-            scorer.network[0].weight[0, 6] = 1.0
+            scorer.network[0].weight[0, 2] = 1.0
     scorer.save_pretrained(checkpoint_dir)
 
 

@@ -4,7 +4,7 @@ from contextlib import AbstractContextManager, nullcontext
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from future_utility.oracle_capture import OracleCapture
+    from src.future_utility.oracle_capture import OracleCapture
 
 
 def output_attentions_for_capture(
@@ -21,6 +21,6 @@ def generation_capture_context(
     if oracle_capture is None:
         return nullcontext()
 
-    from future_utility.oracle_capture import oracle_capture_context
+    from src.future_utility.oracle_capture import oracle_capture_context
 
     return oracle_capture_context(oracle_capture)

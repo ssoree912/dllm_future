@@ -94,6 +94,7 @@ class StageBRefreshStudentTests(unittest.TestCase):
         # Given: a saved Stage-B student checkpoint and a tiny feature tensor.
         from future_utility.stageb_refresh_student import (
             DEFAULT_FEATURE_DIM,
+            FEATURE_CONTRACT,
             StageBRefreshStudentScorer,
             StageBStudentFeatures,
         )
@@ -113,6 +114,7 @@ class StageBRefreshStudentTests(unittest.TestCase):
             actual = loaded.score_candidates(features=features)
 
         # Then: loaded weights reproduce the same candidate scores.
+        self.assertEqual(FEATURE_CONTRACT, ("changed_context_exposure", "reader_sensitivity", "exposure_sensitivity_product"))
         torch.testing.assert_close(actual, expected)
 
     def test_rejects_malformed_checkpoint_schema_and_feature_dimension(self) -> None:

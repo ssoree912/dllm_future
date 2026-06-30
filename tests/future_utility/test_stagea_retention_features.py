@@ -38,26 +38,21 @@ class StageARetentionFeatureTests(unittest.TestCase):
 
         # Then: the exact contract, shapes, dtype, and candidate mapping survive.
         self.assertEqual(FEATURE_CONTRACT, (
-            "importance_proxy",
-            "importance_variance_proxy",
-            "importance_slope_proxy",
+            "reader_importance",
+            "reader_importance_delta",
             "frontier_distance",
             "cache_age",
-            "last_refresh_step",
-            "absolute_position",
-            "block_index",
         ))
-        self.assertEqual(payload["retention_feature_schema"], "stagea_retention_features_v1")
+        self.assertEqual(payload["retention_feature_schema"], "stagea_retention_features_v2")
         self.assertEqual(tuple(payload["retention_feature_contract"]), FEATURE_CONTRACT)
-        self.assertEqual(tuple(loaded.features.values.shape), (2, 3, 8))
+        self.assertEqual(tuple(loaded.features.values.shape), (2, 3, 4))
         self.assertEqual(loaded.features.values.dtype, torch.float32)
         self.assertTrue(bool(torch.isfinite(loaded.features.values).all()))
         torch.testing.assert_close(loaded.features.candidate_positions, torch.tensor([2, 3, 7], dtype=torch.long))
         torch.testing.assert_close(loaded.features.layer_indices, torch.tensor([0, 1], dtype=torch.long))
         torch.testing.assert_close(loaded.utility_raw, label.utility_raw)
         torch.testing.assert_close(loaded.observed_mask, label.observed_mask)
-        self.assertEqual(payload["retention_feature_source_metadata"]["importance_variance_source"], "unavailable_zero")
-        self.assertEqual(loaded.features.source_metadata["importance_slope_source"], "unavailable_zero")
+        self.assertEqual(payload["retention_feature_source_metadata"]["reader_importance_delta_source"], "unavailable_zero")
         self.assertEqual(loaded.label_provenance["retention_label_schema"], "stagea_retention_labels_v1")
 
     def test_runtime_builder_does_not_require_current_attention(self) -> None:
@@ -65,56 +60,49 @@ class StageARetentionFeatureTests(unittest.TestCase):
         features = _runtime_features()
 
         # When / Then: cheap inference features are built from runtime state only.
-        self.assertEqual(tuple(features.values.shape), (2, 3, 8))
+        self.assertEqual(tuple(features.values.shape), (2, 3, 4))
         torch.testing.assert_close(features.candidate_positions, torch.tensor([2, 3, 7], dtype=torch.long))
-        self.assertEqual(features.source_metadata["importance_proxy_source"], "normalized_inverse_age_frontier_absolute_position")
-        self.assertEqual(features.source_metadata["importance_variance_source"], "unavailable_zero")
-        self.assertEqual(features.source_metadata["importance_slope_source"], "unavailable_zero")
-        self.assertAlmostEqual(float(features.values[0, 0, 0]), 7.0 / 12.0)
-        self.assertAlmostEqual(float(features.values[1, 2, 4]), 7.0)
+        self.assertEqual(features.source_metadata["reader_importance_source"], "normalized_inverse_age_frontier")
+        self.assertEqual(features.source_metadata["reader_importance_delta_source"], "unavailable_zero")
+        self.assertAlmostEqual(float(features.values[0, 0, 0]), (0.25 + 0.75) / 2.0)
+        self.assertAlmostEqual(float(features.values[1, 2, 3]), 7.0)
 
     def test_runtime_builder_uses_normalized_fallback_feature_definitions(self) -> None:
         # Given: runtime cache state without rolling importance variance or slope metadata.
         features = _runtime_features()
 
-        # When / Then: Todo 2 fallback definitions are normalized and source-tagged.
+        # When / Then: minimal fallback definitions are normalized and source-tagged.
         torch.testing.assert_close(features.values[:, :, 1], torch.zeros((2, 3), dtype=torch.float32))
-        torch.testing.assert_close(features.values[:, :, 2], torch.zeros((2, 3), dtype=torch.float32))
         torch.testing.assert_close(
-            features.values[:, :, 3],
+            features.values[:, :, 2],
             torch.tensor([[0.25, 0.125, 0.25], [0.25, 0.125, 0.25]], dtype=torch.float32),
         )
         torch.testing.assert_close(
-            features.values[:, :, 5],
-            torch.tensor([[0.2, 0.0, 0.4], [0.2, 0.6, 0.4]], dtype=torch.float32),
-        )
-        torch.testing.assert_close(
-            features.values[:, :, 6],
-            torch.tensor([[0.25, 0.375, 0.875], [0.25, 0.375, 0.875]], dtype=torch.float32),
+            features.values[:, :, 3],
+            torch.tensor([[3.0, 5.0, 7.0], [2.0, 4.0, 7.0]], dtype=torch.float32),
         )
         torch.testing.assert_close(
             features.values[:, :, 0],
             torch.tensor(
                 [
-                    [7.0 / 12.0, 5.0 / 9.0, 1.0 / 3.0],
-                    [11.0 / 18.0, 17.0 / 30.0, 1.0 / 3.0],
+                    [(0.25 + 0.75) / 2.0, (1.0 / 6.0 + 0.875) / 2.0, (0.125 + 0.75) / 2.0],
+                    [(1.0 / 3.0 + 0.75) / 2.0, (0.2 + 0.875) / 2.0, (0.125 + 0.75) / 2.0],
                 ],
                 dtype=torch.float32,
             ),
         )
-        self.assertEqual(features.source_metadata["importance_variance_source"], "unavailable_zero")
-        self.assertEqual(features.source_metadata["importance_slope_source"], "unavailable_zero")
+        self.assertEqual(features.source_metadata["reader_importance_delta_source"], "unavailable_zero")
 
     def test_runtime_builder_defaults_missing_last_refresh_step_to_zero(self) -> None:
         # Given: an inference cache state from an older runtime with no last_refresh_step.
         features = _runtime_features_without_last_refresh()
 
         # When / Then: feature building succeeds and emits the Todo 2 normalized zero fallback.
-        self.assertEqual(tuple(features.values.shape), (2, 3, 8))
-        torch.testing.assert_close(features.values[:, :, 5], torch.zeros((2, 3), dtype=torch.float32))
+        self.assertEqual(tuple(features.values.shape), (2, 3, 4))
+        torch.testing.assert_close(features.values[:, :, 1], torch.zeros((2, 3), dtype=torch.float32))
         self.assertEqual(
-            features.source_metadata["last_refresh_step_source"],
-            "unavailable_zero_normalized_by_decision_step",
+            features.source_metadata["reader_importance_delta_source"],
+            "unavailable_zero",
         )
 
     def test_runtime_builder_synthesizes_cache_age_when_metadata_missing(self) -> None:
@@ -123,7 +111,7 @@ class StageARetentionFeatureTests(unittest.TestCase):
 
         # When / Then: feature building succeeds and emits Todo 2 synthetic cache ages.
         expected = torch.tensor([[5.0, 5.0, 5.0], [6.0, 6.0, 6.0]], dtype=torch.float32)
-        torch.testing.assert_close(features.values[:, :, 4], expected)
+        torch.testing.assert_close(features.values[:, :, 3], expected)
         self.assertEqual(features.source_metadata["cache_age_source"], "synthetic_decision_step")
 
     def test_retention_label_writer_computes_forward_keep_drop_utility(self) -> None:
@@ -159,7 +147,7 @@ class StageARetentionFeatureTests(unittest.TestCase):
         from future_utility.stagea_retention_features import StageARetentionFeatures, validate_stagea_retention_features
 
         malformed = StageARetentionFeatures(
-            values=torch.zeros((2, 3, 8), dtype=torch.float32),
+            values=torch.zeros((2, 3, 4), dtype=torch.float32),
             layer_indices=torch.tensor([0, 1], dtype=torch.long),
             candidate_positions=torch.tensor([2, 7, 7], dtype=torch.long),
         )

@@ -16,8 +16,8 @@ from .stagea_retention_labels import STAGEA_RETENTION_LABEL_SCHEMA
 from .stageb_refresh_contracts import StageBMixedCacheState
 from .stageb_refresh_payloads import pt_path
 
-STAGEA_RETENTION_FEATURE_SCHEMA: Final = "stagea_retention_features_v1"
-FEATURE_CONTRACT: Final = ("importance_proxy", "importance_variance_proxy", "importance_slope_proxy", "frontier_distance", "cache_age", "last_refresh_step", "absolute_position", "block_index")
+STAGEA_RETENTION_FEATURE_SCHEMA: Final = "stagea_retention_features_v2"
+FEATURE_CONTRACT: Final = ("reader_importance", "reader_importance_delta", "frontier_distance", "cache_age")
 RetentionPayloadValue: TypeAlias = ArtifactValue | tuple[str, ...]
 
 
@@ -42,7 +42,7 @@ def build_runtime_stagea_retention_features(
     block_mask: torch.Tensor,
     cache_state: StageBMixedCacheState,
 ) -> StageARetentionFeatures:
-    positions, response_positions, frontier, absolute_position, block_index, decision_step = _runtime_rows(frame, block_mask)
+    positions, response_positions, frontier, _absolute_position, _block_index, decision_step = _runtime_rows(frame, block_mask)
     cache_age = getattr(cache_state, "cache_age", None)
     if cache_age is not None and not isinstance(cache_age, torch.Tensor):
         raise RecordSchemaError("cache_age", "torch.Tensor", type(cache_age).__name__)
@@ -52,20 +52,15 @@ def build_runtime_stagea_retention_features(
     layers = torch.arange(layout.size(0), dtype=torch.long, device=layout.device)
     age = _select_cache_values("cache_age", cache_age, candidates, response_index) if cache_age is not None else (layers.to(dtype=torch.float32) + float(decision_step + 1)).unsqueeze(1).expand(layers.numel(), candidates.numel())
     age_source = "cache_state.cache_age" if cache_age is not None else "synthetic_decision_step"
-    refresh_values = _cache_values_from(cache_state, ("last_refresh_step",), candidates, response_index)
-    refresh = torch.zeros_like(age, dtype=torch.float32) if refresh_values is None else refresh_values[0].to(dtype=torch.float32)
-    refresh_source = "unavailable_zero_normalized_by_decision_step" if refresh_values is None else f"{refresh_values[1]}_normalized_by_decision_step"
     distance = torch.tensor(frontier, dtype=torch.float32, device=layout.device)
-    absolute = torch.tensor(absolute_position, dtype=torch.float32, device=layout.device)
-    proxy, proxy_source = _importance_proxy(cache_state, candidates, response_index, age.to(dtype=torch.float32), distance, absolute)
-    variance, variance_source = _cache_values_or_zero(cache_state, ("importance_variance_ema", "token_importance_variance_ema", "token_importance_ema_variance"), candidates, response_index, proxy)
-    slope, slope_source = _cache_values_or_zero(cache_state, ("importance_slope_ema", "token_importance_slope_ema", "token_importance_ema_delta"), candidates, response_index, proxy)
-    values = torch.stack((proxy, variance, slope, distance.unsqueeze(0).expand_as(proxy), age.to(dtype=torch.float32), refresh / float(decision_step + 1), absolute.unsqueeze(0).expand_as(proxy), torch.full_like(proxy, float(block_index))), dim=-1)
+    reader_importance, reader_source = _reader_importance(cache_state, candidates, response_index, age.to(dtype=torch.float32), distance)
+    reader_delta, delta_source = _cache_values_or_zero(cache_state, ("importance_slope_ema", "token_importance_slope_ema", "token_importance_ema_delta"), candidates, response_index, reader_importance)
+    values = torch.stack((reader_importance, reader_delta, distance.unsqueeze(0).expand_as(reader_importance), age.to(dtype=torch.float32)), dim=-1)
     features = StageARetentionFeatures(
         values=values.to(dtype=torch.float32),
         layer_indices=layers,
         candidate_positions=candidates,
-        source_metadata={"importance_proxy_source": proxy_source, "importance_variance_source": variance_source, "importance_slope_source": slope_source, "frontier_distance_source": "protected_active_positions_normalized_by_seq_len", "cache_age_source": age_source, "last_refresh_step_source": refresh_source, "absolute_position_source": "candidate_position_normalized_by_seq_len"},
+        source_metadata={"reader_importance_source": reader_source, "reader_importance_delta_source": delta_source, "frontier_distance_source": "protected_active_positions_normalized_by_seq_len", "cache_age_source": age_source},
     )
     validate_stagea_retention_features(features)
     return features
@@ -124,9 +119,6 @@ def build_retention_features_from_stageb_record(record: object) -> StageARetenti
         [min(abs(int(c) - a) for a in active) / seq_len for c in candidates.tolist()],
         dtype=torch.float32,
     )
-    absolute = candidates.to(dtype=torch.float32) / seq_len
-
-    variance = utility.var(dim=0, unbiased=False).unsqueeze(0).expand(n_layers, -1)
     ly = layers.to(dtype=torch.float32)
     denom = ((ly - ly.mean()) ** 2).sum().clamp(min=1e-8)
     slope_1d = ((ly - ly.mean()).unsqueeze(1) * (utility - utility.mean(0))).sum(0) / denom
@@ -134,17 +126,11 @@ def build_retention_features_from_stageb_record(record: object) -> StageARetenti
 
     decision_step = int(record.decision_step)  # type: ignore[union-attr]
     age = (layers.to(dtype=torch.float32) + float(decision_step + 1)).unsqueeze(1).expand(n_layers, n_cands)
-    refresh = torch.zeros_like(age)
-
     values = torch.stack([
         utility,
-        variance,
         slope,
         frontier.unsqueeze(0).expand(n_layers, -1),
         age,
-        refresh / float(decision_step + 1),
-        absolute.unsqueeze(0).expand(n_layers, -1),
-        torch.full((n_layers, n_cands), float(record.block_index)),  # type: ignore[union-attr]
     ], dim=-1)
 
     features = StageARetentionFeatures(
@@ -181,9 +167,6 @@ def build_retention_features_from_stagea_record(label: StageATeacherLabelArtifac
         [min(abs(int(c) - int(a)) for a in active) / seq_len for c in candidates.tolist()],
         dtype=torch.float32,
     )
-    absolute = candidates.to(dtype=torch.float32) / seq_len
-
-    variance = utility.var(dim=0, unbiased=False).unsqueeze(0).expand(n_layers, -1)
     ly = layers.to(dtype=torch.float32)
     denom = ((ly - ly.mean()) ** 2).sum().clamp(min=1e-8)
     slope_1d = ((ly - ly.mean()).unsqueeze(1) * (utility - utility.mean(0))).sum(0) / denom
@@ -191,17 +174,11 @@ def build_retention_features_from_stagea_record(label: StageATeacherLabelArtifac
 
     decision_step = int(label.decision_step)
     age = (layers.to(dtype=torch.float32) + float(decision_step + 1)).unsqueeze(1).expand(n_layers, n_cands)
-    refresh = torch.zeros_like(age)
-
     values = torch.stack([
         utility,
-        variance,
         slope,
         frontier.unsqueeze(0).expand(n_layers, -1),
         age,
-        refresh / float(decision_step + 1),
-        absolute.unsqueeze(0).expand(n_layers, -1),
-        torch.full((n_layers, n_cands), float(label.block_index)),
     ], dim=-1)
 
     features = StageARetentionFeatures(
@@ -349,17 +326,16 @@ def _cache_values_from(
     return None
 
 
-def _importance_proxy(
+def _reader_importance(
     cache_state: StageBMixedCacheState,
     absolute_index: torch.Tensor,
     response_index: torch.Tensor,
     age: torch.Tensor,
     frontier: torch.Tensor,
-    absolute: torch.Tensor,
 ) -> tuple[torch.Tensor, str]:
     values = _cache_values_from(cache_state, ("token_importance_ema",), absolute_index, response_index)
     if values is None:
-        return _importance_prior(age, frontier, absolute), "normalized_inverse_age_frontier_absolute_position"
+        return _importance_prior(age, frontier), "normalized_inverse_age_frontier"
     return values[0].to(dtype=torch.float32).clamp(0.0, 1.0), values[1]
 
 
@@ -374,11 +350,10 @@ def _cache_values_or_zero(
     return (torch.zeros_like(fallback_shape), "unavailable_zero") if values is None else (values[0].to(dtype=torch.float32), values[1])
 
 
-def _importance_prior(age: torch.Tensor, frontier: torch.Tensor, absolute: torch.Tensor) -> torch.Tensor:
+def _importance_prior(age: torch.Tensor, frontier: torch.Tensor) -> torch.Tensor:
     inverse_age = torch.reciprocal(age + 1.0)
     inverse_frontier = 1.0 - frontier.clamp(0.0, 1.0)
-    inverse_position = 1.0 - absolute.clamp(0.0, 1.0)
-    return ((inverse_age + inverse_frontier.unsqueeze(0) + inverse_position.unsqueeze(0)) / 3.0).clamp(0.0, 1.0)
+    return ((inverse_age + inverse_frontier.unsqueeze(0)) / 2.0).clamp(0.0, 1.0)
 
 
 def _metadata(payload: Mapping[str, ArtifactValue], key: str) -> Mapping[str, JsonValue]:
