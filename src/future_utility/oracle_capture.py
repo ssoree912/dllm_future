@@ -4,6 +4,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+import sys
 from typing import TypeVar
 
 import torch
@@ -11,6 +12,8 @@ import torch
 from .records import RecordSchemaError
 
 TTarget = TypeVar("TTarget")
+sys.modules.setdefault("future_utility.oracle_capture", sys.modules[__name__])
+sys.modules.setdefault("src.future_utility.oracle_capture", sys.modules[__name__])
 _ACTIVE_CAPTURE: ContextVar[OracleCapture | None] = ContextVar("future_utility_oracle_capture", default=None)
 
 

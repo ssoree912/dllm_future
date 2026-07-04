@@ -18,6 +18,11 @@ __all__ = [
     "dLLMCache",
     "d2Cache",
     "BlockdCache",
+    "EvictionOnlyCache",
+    "HiddenEvictionOnlyCache",
+    "RetentionOnlyCache",
+    "RefreshValueStudentCache",
+    "TwoStudentCache",
 ]
 
 
@@ -35,6 +40,14 @@ def __getattr__(name: str) -> type[dCache]:
             from .d2cache import d2Cache
 
             return d2Cache
+        case "EvictionOnlyCache":
+            from .eviction_only_cache import EvictionOnlyCache
+
+            return EvictionOnlyCache
+        case "HiddenEvictionOnlyCache":
+            from .hidden_eviction_only_cache import HiddenEvictionOnlyCache
+
+            return HiddenEvictionOnlyCache
         case "PrefixCache":
             from .prefix_cache import PrefixCache
 
@@ -43,6 +56,10 @@ def __getattr__(name: str) -> type[dCache]:
             from .refresh_value_student import RefreshValueStudentCache
 
             return RefreshValueStudentCache
+        case "RetentionOnlyCache":
+            from .retention_only_cache import RetentionOnlyCache
+
+            return RetentionOnlyCache
         case "TwoStudentCache":
             from .two_student_cache import TwoStudentCache
 

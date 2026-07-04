@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from math import floor, isfinite
-from pathlib import Path
 
 import torch
 
-from .cache_budget import topk_keep_indices_by_count
 from .records import RecordSchemaError
 
 
@@ -53,44 +51,12 @@ class TwoStudentPolicyDecision:
     kept_candidate_positions: tuple[int, ...]
     dropped_candidate_positions: tuple[int, ...]
     keep_mask: torch.Tensor
-    refreshed_candidate_positions: tuple[int, ...] = ()
-    refresh_mask: torch.Tensor | None = None
 
     def __post_init__(self) -> None:
         _expect_rank("candidate_scores", self.candidate_scores, 1)
         if self.candidate_scores.numel() != len(self.candidate_positions):
             raise RecordSchemaError("candidate_scores", str((len(self.candidate_positions),)), tuple(self.candidate_scores.shape))
         _expect_mask_shape("keep_mask", self.keep_mask, self.config)
-        if self.refresh_mask is not None:
-            _expect_mask_shape("refresh_mask", self.refresh_mask, self.config)
-            if torch.any(self.refresh_mask & ~self.keep_mask):
-                raise RecordSchemaError("refresh_mask", "<= keep_mask", "refreshes dropped token")
-
-
-@dataclass(frozen=True, slots=True)
-class TwoStudentRuntimeConfig:
-    retention_checkpoint: str | Path
-    refresh_checkpoint: str | Path
-    retention_ratio: float | None = None
-    retention_keep_count: int | None = None
-    refresh_budget: int = 4
-    refresh_threshold: float = 0.0
-    full_refresh_period: int = 0
-
-    def __post_init__(self) -> None:
-        has_ratio = self.retention_ratio is not None
-        has_count = self.retention_keep_count is not None
-        if has_ratio == has_count:
-            raise RecordSchemaError("retention budget", "exactly one of ratio/count", str((has_ratio, has_count)))
-        if self.retention_ratio is not None:
-            _expect_finite_float("retention_ratio", self.retention_ratio)
-            if self.retention_ratio <= 0.0 or self.retention_ratio > 1.0:
-                raise RecordSchemaError("retention_ratio", "(0, 1]", str(self.retention_ratio))
-        if self.retention_keep_count is not None:
-            _expect_positive_int("retention_keep_count", self.retention_keep_count)
-        _expect_positive_int("refresh_budget", self.refresh_budget)
-        _expect_finite_float("refresh_threshold", self.refresh_threshold)
-        _expect_nonnegative_int("full_refresh_period", self.full_refresh_period)
 
 
 def aggregate_layer_retention_scores(retention_scores: torch.Tensor, candidate_positions: torch.Tensor) -> torch.Tensor:
@@ -120,9 +86,7 @@ def select_retention_keep_mask(
     candidate_scores = aggregate_layer_retention_scores(retention_scores, candidate_positions)
     protected = _protected_positions(config)
     protected_indices = tuple(index for index, position in enumerate(positions) if position in protected)
-    selectable_indices = tuple(
-        index for index, position in enumerate(positions) if position not in protected and torch.isfinite(candidate_scores[index])
-    )
+    selectable_indices = tuple(index for index, position in enumerate(positions) if position not in protected and torch.isfinite(candidate_scores[index]))
     keep_count = _retention_keep_count(config, len(positions))
     selected_indices = _select_top_indices(candidate_scores, selectable_indices, keep_count)
     kept_indices = tuple(sorted((*protected_indices, *selected_indices)))
@@ -140,44 +104,11 @@ def select_retention_keep_mask(
     )
 
 
-def select_refresh_mask_after_retention(
-    refresh_scores: torch.Tensor,
-    decision: TwoStudentPolicyDecision,
-) -> TwoStudentPolicyDecision:
-    _expect_rank("refresh_scores", refresh_scores, 1)
-    _expect_floating("refresh_scores", refresh_scores)
-    if refresh_scores.numel() != len(decision.candidate_positions):
-        raise RecordSchemaError("refresh_scores", str((len(decision.candidate_positions),)), tuple(refresh_scores.shape))
-    kept = frozenset(decision.kept_candidate_positions)
-    eligible_indices = tuple(
-        index
-        for index, position in enumerate(decision.candidate_positions)
-        if _is_refresh_eligible(refresh_scores[index], decision.config) and position in kept
-    )
-    dropped_attempts = tuple(
-        position
-        for index, position in enumerate(decision.candidate_positions)
-        if _is_refresh_eligible(refresh_scores[index], decision.config) and position not in kept
-    )
-    if dropped_attempts:
-        raise RecordSchemaError("refresh_mask", "kept candidate positions only", str(dropped_attempts))
-    selected_indices = _select_top_indices(refresh_scores, eligible_indices, decision.config.refresh_budget)
-    refreshed_positions = tuple(decision.candidate_positions[index] for index in selected_indices)
-    refresh_mask = torch.zeros_like(decision.keep_mask)
-    _scatter_positions(refresh_mask, refreshed_positions, decision.config)
-    return replace(
-        decision,
-        refreshed_candidate_positions=refreshed_positions,
-        refresh_mask=refresh_mask,
-    )
-
-
 def _select_top_indices(scores: torch.Tensor, indices: tuple[int, ...], keep_count: int) -> tuple[int, ...]:
     if not indices:
         return ()
-    index_tensor = torch.tensor(indices, dtype=torch.long, device=scores.device)
-    selected_local = topk_keep_indices_by_count(scores.index_select(0, index_tensor).unsqueeze(0), keep_count=keep_count).squeeze(0)
-    return tuple(indices[int(local_index)] for local_index in selected_local.tolist())
+    ranked = sorted(indices, key=lambda index: (-float(scores[index].item()), index))
+    return tuple(sorted(ranked[:keep_count]))
 
 
 def _retention_keep_count(config: TwoStudentPolicyConfig, candidate_count: int) -> int:
@@ -189,10 +120,6 @@ def _retention_keep_count(config: TwoStudentPolicyConfig, candidate_count: int) 
     if keep_count <= 0:
         raise RecordSchemaError("retention_keep_count", "> 0 after ratio", str(keep_count))
     return keep_count
-
-
-def _is_refresh_eligible(score: torch.Tensor, config: TwoStudentPolicyConfig) -> bool:
-    return bool(torch.isfinite(score).item() and score.item() > config.refresh_threshold and score.item() > 0.0)
 
 
 def _base_keep_mask(config: TwoStudentPolicyConfig) -> torch.Tensor:
@@ -228,11 +155,10 @@ def _parse_candidate_positions(candidate_positions: torch.Tensor) -> tuple[int, 
 
 def _expect_mask_shape(name: str, value: torch.Tensor, config: TwoStudentPolicyConfig) -> None:
     _expect_rank(name, value, 2)
+    if tuple(value.shape) != (config.batch_size, config.response_length):
+        raise RecordSchemaError(name, str((config.batch_size, config.response_length)), tuple(value.shape))
     if value.dtype != torch.bool:
         raise RecordSchemaError(name, "torch.bool", str(value.dtype))
-    expected_shape = (config.batch_size, config.response_length)
-    if tuple(value.shape) != expected_shape:
-        raise RecordSchemaError(name, str(expected_shape), tuple(value.shape))
 
 
 def _expect_rank(name: str, value: torch.Tensor, rank: int) -> None:
@@ -246,22 +172,22 @@ def _expect_floating(name: str, value: torch.Tensor) -> None:
 
 
 def _is_integer_tensor(value: torch.Tensor) -> bool:
-    return value.dtype in {torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8}
-
-
-def _expect_positive_int(name: str, value: int) -> None:
-    if value <= 0:
-        raise RecordSchemaError(name, "> 0", str(value))
-
-
-def _expect_nonnegative_int(name: str, value: int) -> None:
-    if value < 0:
-        raise RecordSchemaError(name, ">= 0", str(value))
+    return value.dtype != torch.bool and not torch.is_floating_point(value) and not torch.is_complex(value)
 
 
 def _expect_finite_float(name: str, value: float) -> None:
     if not isfinite(value):
         raise RecordSchemaError(name, "finite float", str(value))
+
+
+def _expect_positive_int(name: str, value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise RecordSchemaError(name, "positive int", str(value))
+
+
+def _expect_nonnegative_int(name: str, value: int) -> None:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise RecordSchemaError(name, "non-negative int", str(value))
 
 
 def _expect_unique_positions(name: str, positions: tuple[int, ...]) -> None:
