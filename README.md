@@ -69,18 +69,20 @@ cp .env.example .env
 ```
 
 `.env` maps each model name to a local/HF path (resolved by `configs/model/*.yaml` via
-`${oc.env:...}`):
+`${oc.env:...}`). **This fork's future-utility research uses `llada-base` only:**
 
 | var | model | config name |
 |---|---|---|
 | `LLADA_BASE_PATH` | GSAI-ML/LLaDA-8B-Base | `llada-base` |
-| `LLADA_INST_PATH` | GSAI-ML/LLaDA-8B-Instruct | `llada-inst` |
-| `LLADA_1_5_PATH` | GSAI-ML/LLaDA-1.5 | `llada-1.5` |
-| `DREAM_BASE_PATH` / `DREAM_INST_PATH` | Dream-v0-7B | `dream-base` / `dream-inst` |
-| `SDAR_8B_CHAT_PATH` | JetLM/SDAR-8B-Chat | `sdar-8b-chat` |
 
 > On this box, models are in the HF cache; export the snapshot dir, e.g.
 > `LLADA_BASE_PATH=$(ls -d ~/.cache/huggingface/hub/models--GSAI-ML--LLaDA-8B-Base/snapshots/*/ | head -1)`.
+
+> [!NOTE]
+> The framework (inherited from d²Cache) also supports `llada-inst`, `llada-1.5`,
+> `dream-base`/`dream-inst`, and `sdar-8b-chat` (configs under `configs/model/`), but they
+> are **not used** in this research — the future-utility caches and the RULER-NIAH
+> diagnostic are LLaDA-8B-Base only.
 
 ---
 
