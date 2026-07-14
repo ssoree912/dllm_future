@@ -1,0 +1,12 @@
+_target_: src.cache.PromptEvictionCache
+# Training-free PROMPT/context-KV eviction diagnostic (RULER NIAH).
+# policy in {full, recency, attention, oracle_needle}; override on the CLI, e.g.
+#   cache=prompt_eviction_cache cache.policy=attention cache.keep_ratio=0.25
+policy: full
+keep_ratio: 0.5
+keep_count: null
+sink_tokens: 4
+needle_window: 24
+# oracle_needle only: path to the *.meta.json emitted by gen_niah.py (marker_token_ids).
+marker_meta: ${oc.env:NIAH_MARKER_META,null}
+block_length: 32

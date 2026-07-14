@@ -54,6 +54,10 @@ def get_generation_args(task: str, model: str, cache: str | None = None) -> dict
             max_new_tokens = 512
         case task if "longbench" in task:
             max_new_tokens = 512
+        case task if "ruler" in task or "niah" in task:
+            # NIAH answer is a single number; keep the response short so the long
+            # prompt + response stays within LLaDA's 4096 context.
+            max_new_tokens = 32
         case _:
             logger.info(
                 f"Unsupported task {task}, you should specify in {__file__}."
@@ -65,7 +69,7 @@ def get_generation_args(task: str, model: str, cache: str | None = None) -> dict
 
     # set cache args
     match cache:
-        case "prefix":
+        case "prefix" | "evict_refresh_cache":
             block_length = 32
         case "dllm":
             kp, kr = 50, 4

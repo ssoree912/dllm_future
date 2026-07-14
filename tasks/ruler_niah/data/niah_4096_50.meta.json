@@ -1,0 +1,15 @@
+{
+  "schema": "ruler_niah_v1",
+  "target_ctx": 4096,
+  "num_samples": 50,
+  "seed": 0,
+  "needle_marker": "The special magic",
+  "marker_token_ids": [
+    468,
+    3178,
+    14905
+  ],
+  "prompt_token_len_min": 4039,
+  "prompt_token_len_max": 4041,
+  "prompt_token_len_mean": 4039.6
+}

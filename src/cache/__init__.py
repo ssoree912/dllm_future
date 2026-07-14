@@ -18,11 +18,11 @@ __all__ = [
     "dLLMCache",
     "d2Cache",
     "BlockdCache",
+    "EvictRefreshCache",
     "EvictionOnlyCache",
     "HiddenEvictionOnlyCache",
+    "PromptEvictionCache",
     "RetentionOnlyCache",
-    "RefreshValueStudentCache",
-    "TwoStudentCache",
 ]
 
 
@@ -44,6 +44,10 @@ def __getattr__(name: str) -> type[dCache]:
             from .eviction_only_cache import EvictionOnlyCache
 
             return EvictionOnlyCache
+        case "EvictRefreshCache":
+            from .evict_refresh_cache import EvictRefreshCache
+
+            return EvictRefreshCache
         case "HiddenEvictionOnlyCache":
             from .hidden_eviction_only_cache import HiddenEvictionOnlyCache
 
@@ -52,17 +56,13 @@ def __getattr__(name: str) -> type[dCache]:
             from .prefix_cache import PrefixCache
 
             return PrefixCache
-        case "RefreshValueStudentCache":
-            from .refresh_value_student import RefreshValueStudentCache
+        case "PromptEvictionCache":
+            from .prompt_eviction_cache import PromptEvictionCache
 
-            return RefreshValueStudentCache
+            return PromptEvictionCache
         case "RetentionOnlyCache":
             from .retention_only_cache import RetentionOnlyCache
 
             return RetentionOnlyCache
-        case "TwoStudentCache":
-            from .two_student_cache import TwoStudentCache
-
-            return TwoStudentCache
         case _:
             raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
