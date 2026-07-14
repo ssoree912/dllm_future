@@ -1,137 +1,182 @@
-<h1 align="center">	Research dLLM </h1>
-<p align="center">
-Codebase for Diffusion Language Models Research
-</p>
-<p align="center">
-<img src="./assets/logo.png" width="400">
-</p>
+# d_future — Future-Utility KV Eviction for Diffusion LLMs
 
-<div align="center">
-<p align="center">
-      <a href="https://github.com/Kamichanw/d2Cache/stargazers">
-        <img alt="GitHub stars" src="https://img.shields.io/github/stars/Kamichanw/d2Cache?color=ccf" />
-      </a>
-      <a href="https://github.com/Kamichanw/d2Cache/issues">
-        <img alt="Issues" src="https://img.shields.io/github/issues/Kamichanw/d2Cache?color=0088ff" />
-      </a>
-      <a href="https://github.com/Kamichanw/d2Cache/discussions">
-        <img alt="Issues" src="https://img.shields.io/github/discussions/Kamichanw/d2Cache?color=0088ff" />
-      </a>
-      <a href="https://github.com/Kamichanw/d2Cache/pulls">
-        <img alt="GitHub pull requests" src="https://img.shields.io/github/issues-pr/Kamichanw/d2Cache?color=0088ff" />
-      </a>
-</p>
-</div>
+Research fork of [d²Cache](https://github.com/Kamichanw/d2Cache) for studying **KV-cache
+eviction driven by *future utility*** in diffusion language models (LLaDA / Dream / SDAR).
+Built on the upstream unified evaluation stack (Hydra + lm-eval-harness) and adds:
 
-<hr>
+- **Future-utility caches** — learned two-student eviction/refresh policies and their
+  training-free baselines (`src/future_utility/`, `src/cache/*`).
+- **A long-context prompt-KV eviction diagnostic** — RULER NIAH-single, to test whether
+  prompt/context eviction has headroom a learned scorer could capture
+  (`tasks/ruler_niah/`, `experiments/EXP-20260714-ruler-niah-prompt-eviction/`).
 
+The core research question and the retrospective on why earlier short-task experiments were
+inconclusive live in `experiments/EXP-20260714-ruler-niah-prompt-eviction/{PLAN,README}.md`.
 
-**Research dLLM** is a research-focused library for Diffusion Language Models (dLLMs), providing a comprehensive collection of baseline methods (primarily KV caching and decoding strategies) for reproducible experiments.
+---
 
-## Why Use This Codebase?
+## Repository structure
 
-- **Unified Evaluation Framework**: Research dLLM provides a standardized testing environment that allows users to seamlessly switch between different baseline methods. 
-- **Clean and Well-Documented Code**: Research dLLM is written with a strong emphasis on clarity and readability. 
-- **Active and Ongoing Maintenance**: Research dLLM is actively maintained and continuously updated. More out-of-the-box baselines will be included in the future.
+```
+d_future/
+├── eval.py                     # entry point: Hydra config -> lm-eval simple_evaluate
+├── configs/                    # Hydra config tree
+│   ├── eval.yaml               #   top eval config (max_length: 4096, eval_args, ...)
+│   ├── default.yaml            #   base defaults (dataset, batch_size, cache: null, ...)
+│   ├── gen_args.py             #   per-(task,model,cache) generation defaults
+│   ├── model/                  #   llada-base/inst, llada-1.5, dream-*, sdar-* (path via env)
+│   ├── generation/             #   vanilla, ar, klass, pc_sampler, eb_sampler, wino
+│   └── cache/                  #   cache selection (see "Caches" below)
+├── src/
+│   ├── cache/                  # config-facing cache wrappers (_target_ classes)
+│   │   ├── base.py             #   dCache lifecycle (on_step_start / attention / ...)
+│   │   ├── d2cache.py, dllm_cache.py, prefix_cache.py, blockd_cache.py
+│   │   ├── prompt_eviction_cache.py        # NEW: prompt/context-KV eviction
+│   │   ├── retention_only_cache.py, eviction_only_cache.py
+│   │   ├── hidden_eviction_only_cache.py, evict_refresh_cache.py, two_student_cache.py
+│   ├── future_utility/         # runtime caches + student scorers + policies
+│   │   ├── runtime_prompt_eviction_cache.py   # NEW: the diagnostic cache (subclasses dCache)
+│   │   ├── runtime_retention_only_cache.py / runtime_evict_refresh_cache.py / ...
+│   │   ├── stagea_retention_student.py / stageb_hidden_student.py / two_student_policy.py
+│   ├── generation/             # decoding strategies (vanilla/semi-AR, ar, klass, ...)
+│   ├── frame.py                # Frame: prompts + generated_tokens + confidence + steps
+│   ├── models/  utils/  third_party/
+├── tasks/                      # lm-eval task definitions (auto-discovered)
+│   ├── ruler_niah/             # NEW long-context NIAH-single diagnostic
+│   │   ├── gen_niah.py         #   generator (LLaDA tokenizer, exact token budget)
+│   │   ├── ruler_niah.yaml     #   task (dataset_path: json, exact_match + needle_recall)
+│   │   ├── utils.py            #   doc_to_text / process_results
+│   │   └── data/               #   niah_4096_50.jsonl (+ .meta.json marker ids)
+│   ├── math-500/  humaneval/  ...
+├── experiments/                # per-experiment PLAN / RESULT / run scripts
+│   └── EXP-20260714-ruler-niah-prompt-eviction/   # PLAN, README, run_sanity, run_diag, analyze
+├── tests/future_utility/       # unit tests (CPU; includes the new NIAH + cache tests)
+├── docs/                       # upstream code-reading / usage guides
+├── requirements/  scripts/  outputs/
+```
 
- # News
-[25/9/30] We released [code reading guides](./docs/code_reading_guides.md), hoping this can help you to grasp our work :)
+---
 
-[25/10/13] Now, batch inference is supported!
+## Setup
 
-[25/12/6] 🚀 We are looking for help to reproduce our experimental results using A100 GPUs. Please contact us if you can assist with the benchmarking.
-
-[26/5/2] We now support SDAR series models, more block diffusion dLLMs will be added in the future!
-
-# Supported Models & Methods
-## Models
-The following models are supported out-of-the-box:
-| Model | Paper | Original Code Repo |
-|:---|:---:|:---:|
-| LLaDA-8B (`llada-base`, `llada-inst`) | <a href="https://arxiv.org/abs/2502.09992"><img alt="Static Badge" src="https://img.shields.io/badge/NIPS Oral-2502.09992-purple"></a> | <a href="https://github.com/ML-GSAI/LLaDA"><img alt="Static Badge" src="https://img.shields.io/github/stars/ML-GSAI/LLaDA?style=social&label=Stars"></a> |
-| LLaDA-1.5 (`llada-1.5`) | <a href="https://arxiv.org/abs/2505.19223"><img alt="Static Badge" src="https://img.shields.io/badge/arXiv-2505.19223-red"></a> | <a href="https://github.com/ML-GSAI/LLaDA-1.5"><img alt="Static Badge" src="https://img.shields.io/github/stars/ML-GSAI/LLaDA-1.5?style=social&label=Stars"></a> |
-| Dream-v0-7B (`dream-base`, `dream-inst`) | <a href="https://arxiv.org/abs/2508.15487"><img alt="Static Badge" src="https://img.shields.io/badge/arXiv-2508.15487-red"></a> | <a href="https://github.com/DreamLM/Dream"><img alt="Static Badge" src="https://img.shields.io/github/stars/DreamLM/Dream?style=social&label=Stars"></a> |
-| SDAR-8B (`sdar-8b-chat`) | <a href="https://arxiv.org/abs/2510.06303"><img alt="Static Badge" src="https://img.shields.io/badge/arXiv-2510.06303-red"></a> | <a href="https://github.com/JetAstra/SDAR"><img alt="Static Badge" src="https://img.shields.io/github/stars/JetAstra/SDAR?style=social&label=Stars"></a> |
-
-## KV Caching
-The corresponding usages can be found [here](./docs/kv_caching.md).
-
-| Method | Paper | Original Code Repo |
-|:---|:---:|:---:|
-| PrefixCache / DualCache | <a href="https://arxiv.org/abs/2505.22618 "> <img alt="Static Badge" src="https://img.shields.io/badge/ICLR-2505.22618-58C9ED"> </a> | <a href="https://github.com/NVLabs/Fast-dLLM"><img alt="Static Badge" src="https://img.shields.io/github/stars/NVLabs/Fast-dLLM?style=social&label=Stars"></a> |
-| dLLM Cache | <a href="https://arxiv.org/abs/2506.06295"> <img alt="Static Badge" src="https://img.shields.io/badge/ICML-2506.06295-green"></a> | <a href="https://github.com/maomaocun/dLLM-Cache"><img alt="Static Badge" src="https://img.shields.io/github/stars/maomaocun/dLLM-Cache?style=social&label=Stars"></a> |
-| d2Cache | <a href="https://arxiv.org/abs/2509.23094"> <img alt="Static Badge" src="https://img.shields.io/badge/ICLR-2509.23094-58C9ED"> </a> | This Repo |
-| BlockDiffusion Cache | <a href="https://arxiv.org/abs/2510.06303"> <img alt="Static Badge" src="https://img.shields.io/badge/arXiv-2510.06303-red"></a> | <a href="https://github.com/JetAstra/SDAR"><img alt="Static Badge" src="https://img.shields.io/github/stars/JetAstra/SDAR?style=social&label=Stars"></a> |
-
-## Decoding Strategies
-The corresponding usages can be found [here](./docs/decoding_strategies.md).
-
-| Method | Paper | Original Code Repo |
-|:---|:---:|:---:|
-| Auto-regressive | - | - |
-| Vanilla / Semi-AR | <a href="https://arxiv.org/abs/2502.09992"><img alt="Static Badge" src="https://img.shields.io/badge/NIPS Oral-2502.09992-purple"></a> | <a href="https://github.com/ML-GSAI/LLaDA"><img alt="Static Badge" src="https://img.shields.io/github/stars/ML-GSAI/LLaDA?style=social&label=Stars"></a> |
-| Parallel | <a href="https://arxiv.org/abs/2505.22618"> <img alt="Static Badge" src="https://img.shields.io/badge/ICLR-2505.22618-58C9ED"> </a> | <a href="https://github.com/NVlabs/Fast-dLLM"><img alt="Static Badge" src="https://img.shields.io/github/stars/NVLabs/Fast-dLLM?style=social&label=Stars"></a> |
-| PC-Sampler | <a href="https://arxiv.org/abs/2508.13021"><img alt="Static Badge" src="https://img.shields.io/badge/ACL-2508.13021-E92529"></a> | <a href="https://github.com/NEUIR/PC-Sampler"><img alt="Static Badge" src="https://img.shields.io/github/stars/NEUIR/PC-Sampler?style=social&label=Stars"></a> |
-| Certainty Prior Decoding | <a href="https://arxiv.org/abs/2509.23094"> <img alt="Static Badge" src="https://img.shields.io/badge/ICLR-2509.23094-58C9ED"> </a> | This Repo|
-| KLASS | <a href="https://arxiv.org/abs/2511.05664"><img alt="Static Badge" src="https://img.shields.io/badge/NIPS Spotlight-2511.05664-purple"></a> | <a href="https://github.com/shkim0116/KLASS"><img alt="Static Badge" src="https://img.shields.io/github/stars/shkim0116/KLASS?style=social&label=Stars"></a> |
-| EB-Sampler | <a href="https://arxiv.org/abs/2505.24857"><img alt="Static Badge" src="https://img.shields.io/badge/NIPS-2511.05664-purple"></a> | Not release |
-| WINO | <a href="https://arxiv.org/abs/2507.18578"> <img alt="Static Badge" src="https://img.shields.io/badge/ICLR-2507.18578-58C9ED"> </a> | <a href="https://github.com/Feng-Hong/WINO-DLLM"><img alt="Static Badge" src="https://img.shields.io/github/stars/Feng-Hong/WINO-DLLM?style=social&label=Stars"></a> |
-# Setup
 ```bash
-# Create and activate the environment
-conda create -n d2cache python=3.11 -y
-conda activate d2cache
+# Environment (this workspace uses the `dllm` conda env)
+conda activate dllm            # python 3.11 + torch(+cu) + lm-eval + hydra
+# (fresh install: conda create -n dllm python=3.11 -y && pip install -r requirements/common.txt)
 
-# Install dependencies
-pip install -r requirements/common.txt
-
-# Prepare dotenv file, and set model path manually 
+# Model paths & HF flags — copy the template and edit paths
 cp .env.example .env
 ```
 
+`.env` maps each model name to a local/HF path (resolved by `configs/model/*.yaml` via
+`${oc.env:...}`):
 
-# Evaluation
+| var | model | config name |
+|---|---|---|
+| `LLADA_BASE_PATH` | GSAI-ML/LLaDA-8B-Base | `llada-base` |
+| `LLADA_INST_PATH` | GSAI-ML/LLaDA-8B-Instruct | `llada-inst` |
+| `LLADA_1_5_PATH` | GSAI-ML/LLaDA-1.5 | `llada-1.5` |
+| `DREAM_BASE_PATH` / `DREAM_INST_PATH` | Dream-v0-7B | `dream-base` / `dream-inst` |
+| `SDAR_8B_CHAT_PATH` | JetLM/SDAR-8B-Chat | `sdar-8b-chat` |
 
-Please check docs/ for detailed instructions on how to run evaluations with different methods.
-A quick example is shown in [srcipts/run_eval.sh](./scripts/run_eval.sh).
+> On this box, models are in the HF cache; export the snapshot dir, e.g.
+> `LLADA_BASE_PATH=$(ls -d ~/.cache/huggingface/hub/models--GSAI-ML--LLaDA-8B-Base/snapshots/*/ | head -1)`.
 
-Available models:
-- llada-base: GSAI-ML/LLaDA-8B-Base
-- llada-inst: GSAI-ML/LLaDA-8B-Instruct
-- llada-1.5: GSAI-ML/LLaDA-1.5
-- dream-base: Dream-org/Dream-v0-Base-7B
-- dream-inst: Dream-org/Dream-v0-Instruct-7B
-- sdar-8b-chat: JetAstra/SDAR-8B-Chat
+---
 
-Available datasets:
-- gsm8k
-- humaneval / humaneval_instruct
-- math-500
-- mbpp / mbpp_instruct
-- ... (all tasks specified in `lm-eval` are available)
+## Configuration model (Hydra)
 
-> [!IMPORTANT]
-> To evaluate humaneval dataset on Dream-v0-Instruct-7B, please use its corresponding instruct variants, i.e., `humaneval_instruct`.
+`eval.py` composes `configs/eval.yaml` → `configs/default.yaml`, then applies CLI overrides.
+Key knobs:
 
-Additional general arguments can be specified in `configs/generation/*.yaml`. If `gen_args_script` is provided, dynamic defaults will be loaded from that script.
+- `model=<name>` — one of `configs/model/*` (path from `.env`).
+- `dataset.name=<task>` — any lm-eval task (incl. local `tasks/*`); `dataset.size=<N>` limits samples.
+- `generation=<strategy>` — one of `configs/generation/*` (`vanilla`, `ar`, `klass`, ...).
+- `cache=<name>` — one of `configs/cache/*` (omit for full cache; default `cache: null`).
+- `generation.max_new_tokens` / `generation.block_length` — per-task defaults set in
+  `configs/gen_args.py` (e.g. `ruler`/`niah` → `max_new_tokens=32`), overridable on the CLI.
 
-# Starchart
+Each `configs/cache/*.yaml` has a `_target_: src.cache.<Class>` instantiated as a partial and
+called with `model.config`. Student-based caches read checkpoints from env vars
+(`TWO_HEAD_STUDENT_CHECKPOINT`, `RETENTION_STUDENT_CHECKPOINT`, `HIDDEN_STUDENT_CHECKPOINT`,
+`REFRESH_VALUE_STUDENT_CHECKPOINT`).
 
-[![Star History Chart](https://api.star-history.com/svg?repos=Kamichanw/d2Cache&type=Date)](https://star-history.com/#Kamichanw/d2Cache&Date)
+### Caches (`configs/cache/`)
 
+| config | class | evicts | notes |
+|---|---|---|---|
+| *(none / `null`)* | — | — | full cache reference |
+| `prefix`, `dllm`, `blockd` | Prefix/dLLM/Blockd | — | upstream KV-cache baselines |
+| `two_student_cache` | `TwoStudentCache` | response | learned eviction **+** refresh |
+| `retention_only_cache` | `RetentionOnlyCache` | response | learned keep-set only |
+| `eviction_only_cache` | `EvictionOnlyCache` | response | learned drop-set only |
+| `hidden_eviction_only_cache` | `HiddenEvictionOnlyCache` | response | hidden-state student |
+| `evict_refresh_cache` | `EvictRefreshCache` | response | learned evict + periodic refresh |
+| **`prompt_eviction_cache`** | **`PromptEvictionCache`** | **prompt/context** | **NEW** training-free diagnostic |
 
-# Citation
-If you find d²Cache or this repository useful for your research and applications, please cite using this BibTeX:
-```bibtex
-@article{jiang2025d2cache,
-  title={d $\^{} 2$ Cache: Accelerating Diffusion-Based LLMs via Dual Adaptive Caching},
-  author={Jiang, Yuchu and Cai, Yue and Luo, Xiangzhong and Fu, Jiale and Wang, Jiarui and Liu, Chonghan and Yang, Xu},
-  journal={arXiv preprint arXiv:2509.23094},
-  year={2025}
-}
+---
+
+## Running an evaluation
+
+```bash
+export CUDA_VISIBLE_DEVICES=0 PYTHONPATH=src HYDRA_FULL_ERROR=1
+python eval.py \
+  model=llada-base \
+  dataset.name=gsm8k dataset.size=100 batch_size=1 \
+  generation=vanilla \
+  hydra.run.dir=/path/to/run              # results -> <run>/results.json
 ```
-# Acknowledgment
-We would like to thank the authors of all models and baseline methods for their excellent work and open-source contributions.
 
-# License
-This project is licensed under the Apache 2.0 License. See the [LICENSE](./LICENSE) file for details.
+Add a cache with `cache=<name>` and override its fields, e.g.:
+
+```bash
+python eval.py model=llada-base dataset.name=ruler_niah dataset.size=50 \
+  generation=vanilla \
+  cache=prompt_eviction_cache cache.policy=attention cache.keep_ratio=0.25
+```
+
+Results land at `<hydra.run.dir>/results.json` (metrics under `results.<task>`).
+
+---
+
+## RULER-NIAH prompt-KV eviction diagnostic (new)
+
+Training-free test of whether **prompt/context-KV eviction** has headroom in a long-context
+regime (NIAH-single at 4k on LLaDA-8B-Base). Four keep-set policies at a matched budget
+`K = floor(keep_ratio · prompt_len)`:
+
+| policy | keep-set | role |
+|---|---|---|
+| `full` | all prompt keys | sanity (== no eviction) |
+| `recency` | sinks + last `K` | streaming-LLM baseline |
+| `attention` | top-`K` by attention mass (SnapKV lower bound) | **decisive baseline** |
+| `oracle_needle` | sinks + needle window + recency fill | ceiling (retention 100%) |
+
+**Decision = `oracle_needle − attention` gap** (large ⇒ headroom for a learned scorer;
+~0 ⇒ attention already finds the needle, direction dead). Eviction is logical (additive
+`-inf` on dropped prompt-key columns; does not free KV memory — standard H2O/SnapKV proxy).
+
+```bash
+cd experiments/EXP-20260714-ruler-niah-prompt-eviction
+bash run_sanity.sh     # full-cache gate at 4k
+bash run_diag.sh       # policy × keep_ratio sweep
+python analyze.py --run-root /workspace/dllm/runs/EXP-20260714-ruler-niah-prompt-eviction
+```
+
+Data & full method: `tasks/ruler_niah/` and the experiment's `README.md` / `PLAN.md`.
+
+---
+
+## Tests
+
+```bash
+conda activate dllm
+python -m pytest tests/future_utility/ -q         # CPU unit tests
+```
+
+---
+
+## Acknowledgment
+
+Built on [d²Cache](https://github.com/Kamichanw/d2Cache) and the model / baseline authors'
+open-source work. See the upstream `docs/` for cache and decoding-strategy usage guides.
